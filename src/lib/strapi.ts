@@ -117,7 +117,7 @@ export function setJwt(jwt: string | null): void {
 // ── זיהוי משותף ברשת: נרשם/התחבר פעם אחת → מזוהה בכל *.gofreeil.com ──
 // כל JWT שנשמר כאן נכתב גם לעוגייה המשותפת gofreeil-auth (דרך השרת, היא httpOnly).
 // הסימון זוכר "החיבור הזה כבר שותף": אם העוגייה המשותפת נעלמה והסימון קיים,
-// המשתמש התנתק באתר אחר → מתנתקים גם כאן ולא מחזירים אותה בכוח.
+// מתנתקים רק אם מישהו לחץ "התנתקות" אחרי הסימון; אחרת משתפים מחדש.
 const SHARED_MARK_KEY = 'chachmei-shared';
 const ADOPT_TRIED_KEY = 'chachmei-adopt-tried';
 
@@ -128,7 +128,7 @@ async function shareJwt(jwt: string): Promise<void> {
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ jwt })
 		});
-		if (res.ok) localStorage.setItem(SHARED_MARK_KEY, '1');
+		if (res.ok) localStorage.setItem(SHARED_MARK_KEY, String(Date.now()));
 	} catch {}
 }
 
@@ -152,15 +152,16 @@ export async function syncSharedSession(): Promise<void> {
 			const body = (await adopt.json()) as { jwt?: string };
 			if (body.jwt) {
 				localStorage.setItem(JWT_STORAGE_KEY, body.jwt);
-				localStorage.setItem(SHARED_MARK_KEY, '1');
+				localStorage.setItem(SHARED_MARK_KEY, String(Date.now()));
 			}
 			return;
 		}
 		const res = await fetch('/api/shared-session');
 		if (!res.ok) return;
-		const { shared } = (await res.json()) as { shared?: boolean };
-		if (shared) localStorage.setItem(SHARED_MARK_KEY, '1');
-		else if (localStorage.getItem(SHARED_MARK_KEY)) setJwt(null);
+		const { shared, signedOutAt } = (await res.json()) as { shared?: boolean; signedOutAt?: number };
+		const mark = localStorage.getItem(SHARED_MARK_KEY);
+		if (shared) localStorage.setItem(SHARED_MARK_KEY, String(Date.now()));
+		else if (mark && (signedOutAt ?? 0) > Number(mark)) setJwt(null);
 		else await shareJwt(jwt);
 	} catch {}
 }

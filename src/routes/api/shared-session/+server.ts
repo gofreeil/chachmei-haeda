@@ -2,6 +2,7 @@ import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { getStrapiMe } from '$lib/server/strapiClient';
 import { SHARED_COOKIE, sharedCookieOptions } from '$lib/server/recovery';
+import { SIGNOUT_COOKIE, markSignedOut } from '$lib/server/signedOut';
 
 // נרשם/התחבר פעם אחת → מזוהה בכל אתרי הרשת. ההתחברות באתר הזה רצה בדפדפן
 // (JWT ב-localStorage), ולכן הדפדפן מוסר כאן את ה-JWT והשרת כותב את העוגייה
@@ -17,7 +18,10 @@ const NO_STORE = { 'cache-control': 'private, no-store' };
  */
 export const GET: RequestHandler = async ({ cookies, url }) => {
 	const jwt = cookies.get(SHARED_COOKIE);
-	if (!jwt) return json({ shared: false }, { headers: NO_STORE });
+	if (!jwt) {
+		const signedOutAt = Number(cookies.get(SIGNOUT_COOKIE) ?? 0);
+		return json({ shared: false, signedOutAt }, { headers: NO_STORE });
+	}
 	if (url.searchParams.get('adopt') !== '1') return json({ shared: true }, { headers: NO_STORE });
 	const me = await getStrapiMe(jwt).catch(() => null);
 	return json(me ? { shared: true, jwt } : { shared: true }, { headers: NO_STORE });
@@ -29,6 +33,7 @@ export const DELETE: RequestHandler = async ({ cookies, url }) => {
 	if (url.hostname === 'gofreeil.com' || url.hostname.endsWith('.gofreeil.com')) {
 		cookies.delete(SHARED_COOKIE, { path: '/', domain: '.gofreeil.com' });
 	}
+	markSignedOut(cookies, url);
 	return json({ ok: true }, { headers: NO_STORE });
 };
 
