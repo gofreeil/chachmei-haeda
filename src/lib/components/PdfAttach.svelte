@@ -136,6 +136,10 @@
 			<span class="pa-stage">{stage}</span>
 			<span class="pa-track"><span class="pa-bar"></span></span>
 		</div>
+		<div class="pa-brand">
+			<img src="/images/yotzim-lecherut-logo.webp" alt="" width="20" height="20" />
+			מערכת יוצאים לחירות
+		</div>
 	{/if}
 
 	{#if pdf}
@@ -157,6 +161,20 @@
 		align-items: center;
 		gap: 0.5rem;
 		margin-top: 0.5rem;
+	}
+	.pa-brand {
+		display: flex;
+		align-items: center;
+		gap: 0.375rem;
+		margin-top: 0.375rem;
+		font-size: 0.75rem;
+		font-weight: 600;
+		color: #4b5563;
+	}
+	.pa-brand img {
+		width: 1.25rem;
+		height: 1.25rem;
+		border-radius: 9999px;
 	}
 	.pa-stage {
 		flex-shrink: 0;
