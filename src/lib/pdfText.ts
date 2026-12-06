@@ -49,6 +49,16 @@ interface Placed {
 	w: number;
 }
 
+const MIRROR: Record<string, string> = { '(': ')', ')': '(', '[': ']', ']': '[', '{': '}', '}': '{', '<': '>', '>': '<', '«': '»', '»': '«' };
+
+/**
+ * ה-PDF שומר את צורת הסוגר כפי שהיא מצוירת: בעברית הסוגר הימני נראה ")" אבל הוא הסוגר הפותח.
+ * כשקוראים מימין לשמאל חייבים להפוך אותו חזרה — אחרת יוצא ")להלן: …(". פריטי סוגר בודדים בלבד.
+ */
+function mirrorBrackets(s: string): string {
+	return s.replace(/[()[\]{}<>«»]/g, (c) => MIRROR[c]);
+}
+
 /** סדר קריאה לשורה עברית: מימין לשמאל, וקטעי לועזית/מספרים רצופים נשארים משמאל לימין. */
 function orderRtl(items: Placed[]): Placed[] {
 	const sorted = [...items].sort((a, b) => b.x - a.x);
@@ -57,7 +67,8 @@ function orderRtl(items: Placed[]): Placed[] {
 	let i = 0;
 	while (i < sorted.length) {
 		if (kinds[i] !== 'L') {
-			out.push(sorted[i++]);
+			out.push(kinds[i] === 'N' ? { ...sorted[i], str: mirrorBrackets(sorted[i].str) } : sorted[i]);
+			i++;
 			continue;
 		}
 		// מרחיבים את הקבוצה כל עוד הבא הוא L, או ניטרלי שאחריו עוד L
