@@ -1,6 +1,6 @@
 <script lang="ts">
 	// כפתור "▶ מה זה?" שפותח סרטון הסבר קצר בנגן צף (FloatingVideo). הפורמט הקבוע
-	// של הרשת: לחיצה ולא hover (בנייד אין hover), ו-title עם אורך הסרטון בטולטיפ.
+	// של הרשת: לחיצה (וגם ריחוף בעכבר), ו-title עם אורך הסרטון בטולטיפ.
 	// הסרטון הוא קובץ MP4 ישיר מהטלוויזיה (tv.gofreeil.com), לא embed — כדי שיתחיל עם קול.
 	import { flushSync } from 'svelte';
 	import FloatingVideo from './FloatingVideo.svelte';
@@ -24,15 +24,27 @@
 
 	/** הנגן נבנה ומנגן באותה לחיצה (flushSync), רק כך הדפדפן מאשר קול מההתחלה. */
 	function openVideo() {
-		open = true;
-		flushSync();
+		if (!open) {
+			open = true;
+			flushSync();
+		}
+		// גם כשכבר פתוח (נפתח בריחוף על שקט): הלחיצה מפעילה את הקול
 		player?.play();
+	}
+
+	/**
+	 * בעכבר הנגן נפתח ומתנגן כבר בריחוף (בנייד אין ריחוף, שם נשארת הלחיצה).
+	 * בלי לחיצה הדפדפן עלול לחסום קול; אז play() נופל לניגון בשקט.
+	 */
+	function onHover(e: PointerEvent) {
+		if (e.pointerType === 'mouse' && !open) openVideo();
 	}
 </script>
 
 <button
 	type="button"
 	onclick={openVideo}
+	onpointerenter={onHover}
 	title={duration ? `סרטון הסבר קצר · ${duration}` : 'סרטון הסבר קצר'}
 	aria-haspopup="dialog"
 	class="wii"

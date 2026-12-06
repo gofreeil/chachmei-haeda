@@ -65,6 +65,16 @@
 		});
 	}
 
+	/**
+	 * מעביר את הנגן ל-<body>. הכפתור יכול לשבת בתוך אב עם transform (תג בפינת
+	 * באנר), ואב כזה הופך position:fixed ליחסי אליו וכולא את ה-z-index: הנגן
+	 * נפתח לא באמצע המסך ומוסתר מאחורי אלמנטים אחרים בדף.
+	 */
+	function portal(node: HTMLElement) {
+		document.body.appendChild(node);
+		return { destroy: () => node.remove() };
+	}
+
 	function onKey(e: KeyboardEvent) {
 		if (e.key === 'Escape') onclose();
 	}
@@ -72,7 +82,7 @@
 
 <svelte:window onkeydown={onKey} onscroll={onScroll} />
 
-<div role="dialog" aria-label={title} class="fv" class:small transition:scale={{ start: 0.96, duration: 180 }}>
+<div use:portal role="dialog" aria-label={title} class="fv" class:small dir="rtl" transition:scale={{ start: 0.96, duration: 180 }}>
 	<div class="fv-bar">
 		<span class="fv-title">{title}</span>
 		<button
