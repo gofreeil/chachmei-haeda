@@ -29,6 +29,8 @@
 	} = $props();
 
 	let busy = $state(false);
+	/** השלב הנוכחי בעיבוד — מוצג ליד פס ההתקדמות */
+	let stage = $state('');
 	let notice = $state('');
 	let noticeKind = $state<'ok' | 'warn'>('ok');
 	let dragging = $state(false);
@@ -41,6 +43,7 @@
 			return;
 		}
 		busy = true;
+		stage = 'מעלה את הקובץ…';
 		notice = '';
 		const msgs: string[] = [];
 		let kind: 'ok' | 'warn' = 'ok';
@@ -54,9 +57,11 @@
 		}
 		if (onText) {
 			try {
+				stage = 'מחלץ את הטקסט מהקובץ…';
 				const r = await extractPdfText(file);
 				if (r.hasText) {
 					try {
+						stage = 'מנתח את הטקסט וממלא את הטופס…';
 						const custom = await onText(r.text, file.name);
 						msgs.push(custom || `הטקסט חולץ (${r.pages} עמ׳) והוטמע ב${textLabel} — בדקו ותקנו לפני הפרסום`);
 					} catch (e) {
@@ -77,6 +82,7 @@
 		notice = msgs.join(' · ');
 		noticeKind = kind;
 		busy = false;
+		stage = '';
 	}
 
 	function onPick(e: Event) {
@@ -124,6 +130,14 @@
 		</span>
 	{/if}
 
+	{#if busy}
+		<!-- סימן שהעיבוד רץ ברקע: שם השלב + פס שנע בלי הפסקה (אין לנו אחוזים אמיתיים) -->
+		<div class="pa-progress" role="status" aria-live="polite">
+			<span class="pa-stage">{stage}</span>
+			<span class="pa-track"><span class="pa-bar"></span></span>
+		</div>
+	{/if}
+
 	{#if pdf}
 		<div class="mt-2 flex items-center gap-2 text-sm flex-wrap">
 			<a href={pdf.url} target="_blank" rel="noopener" class="font-bold text-blue-300 hover:underline break-all">📎 {pdf.name}</a>
@@ -136,3 +150,55 @@
 		<p class="mt-2 text-xs font-bold {noticeKind === 'ok' ? 'text-green-300' : 'text-yellow-300'}">{notice}</p>
 	{/if}
 </div>
+
+<style>
+	.pa-progress {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		margin-top: 0.5rem;
+	}
+	.pa-stage {
+		flex-shrink: 0;
+		font-size: 0.75rem;
+		font-weight: 700;
+		color: #1d4ed8;
+	}
+	.pa-track {
+		position: relative;
+		flex: 1;
+		height: 0.375rem;
+		overflow: hidden;
+		border-radius: 9999px;
+		background: rgba(37, 99, 235, 0.18);
+	}
+	.pa-bar {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		left: 0;
+		width: 35%;
+		border-radius: 9999px;
+		background: #2563eb;
+		animation: pa-slide 1.2s ease-in-out infinite;
+	}
+	@keyframes pa-slide {
+		from {
+			transform: translateX(-100%);
+		}
+		to {
+			transform: translateX(290%);
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.pa-bar {
+			width: 100%;
+			animation: pa-pulse 1.6s ease-in-out infinite;
+		}
+		@keyframes pa-pulse {
+			50% {
+				opacity: 0.35;
+			}
+		}
+	}
+</style>
