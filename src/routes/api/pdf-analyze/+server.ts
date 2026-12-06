@@ -20,7 +20,9 @@ const MAX_REQUEST_CHARS = 400_000;
 const HEAD_CHARS = 14_000;
 const TAIL_CHARS = 5_000;
 
-const GEMINI_MODEL = env.GEMINI_MODEL || 'gemini-3.8-flash';
+// המודל הראשי, ואחריו מודלים חינמיים נוספים לגיבוי כשהראשי עמוס (503) או במכסה (429)
+const GEMINI_MODELS = [...new Set([env.GEMINI_MODEL || 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'])];
+const GEMINI_ATTEMPT_MS = 20_000;
 const CLAUDE_MODEL = env.ANTHROPIC_MODEL || 'claude-opus-5-5';
 const TIMEOUT_MS = 45_000;
 
@@ -28,7 +30,9 @@ const TIMEOUT_MS = 45_000;
 class AnalyzeError extends Error {
 	constructor(
 		public status: number,
-		message: string
+		message: string,
+		/** האם שווה לנסות ספק/מודל אחר */
+		public retryable = false
 	) {
 		super(message);
 	}
@@ -110,10 +114,24 @@ function excerptForModel(text: string): string {
 	return `${text.slice(0, HEAD_CHARS)}\n\n[… החלק האמצעי של המסמך (${text.length - HEAD_CHARS - TAIL_CHARS} תווים) קוצר …]\n\n${text.slice(-TAIL_CHARS)}`;
 }
 
+/** Gemini חינמי מחזיר 503 "high demand" לסירוגין — מנסים מודל אחר לפני שנכנעים. */
 async function callGemini(prompt: string, apiKey: string): Promise<unknown> {
+	let last: AnalyzeError | null = null;
+	for (const model of GEMINI_MODELS) {
+		try {
+			return await callGeminiModel(model, prompt, apiKey);
+		} catch (e) {
+			if (!(e instanceof AnalyzeError) || !e.retryable) throw e;
+			last = e;
+		}
+	}
+	throw last ?? new AnalyzeError(502, 'הניתוח האוטומטי נכשל — מלאו את השדות ידנית');
+}
+
+async function callGeminiModel(model: string, prompt: string, apiKey: string): Promise<unknown> {
 	let res: Response;
 	try {
-		res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`, {
+		res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
 			body: JSON.stringify({
@@ -122,20 +140,22 @@ async function callGemini(prompt: string, apiKey: string): Promise<unknown> {
 				// מודלי Gemini 3 "חושבים" לפני התשובה והחשיבה נספרת במכסת הפלט — משאירים מקום
 				generationConfig: { responseMimeType: 'application/json', responseJsonSchema: SCHEMA, maxOutputTokens: 8192 }
 			}),
-			signal: AbortSignal.timeout(TIMEOUT_MS)
+			signal: AbortSignal.timeout(GEMINI_ATTEMPT_MS)
 		});
 	} catch {
-		throw new AnalyzeError(502, 'שירות הניתוח אינו זמין כרגע — מלאו את השדות ידנית');
+		throw new AnalyzeError(502, 'שירות הניתוח אינו זמין כרגע — מלאו את השדות ידנית', true);
 	}
-	if (res.status === 429) throw new AnalyzeError(429, 'מכסת הניתוח החינמית התמלאה כרגע — נסו שוב בעוד דקה');
-	const data = (await res.json().catch(() => null)) as {
+	if (res.status === 429) throw new AnalyzeError(429, 'מכסת הניתוח החינמית התמלאה כרגע — נסו שוב בעוד דקה', true);
+	const data =(await res.json().catch(() => null)) as {
 		candidates?: Array<{ finishReason?: string; content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
 		promptFeedback?: { blockReason?: string };
 		error?: { message?: string };
 	} | null;
 	if (!res.ok) {
-		console.warn('[pdf-analyze] gemini', res.status, data?.error?.message);
-		throw new AnalyzeError(502, 'הניתוח האוטומטי נכשל — מלאו את השדות ידנית');
+		console.warn('[pdf-analyze] gemini', model, res.status, data?.error?.message);
+		// 5xx / מודל לא זמין למפתח — שווה לנסות מודל אחר; 400/403 (בקשה/מפתח) לא ישתפרו
+		const retryable = res.status >= 500 || res.status === 404;
+		throw new AnalyzeError(502, res.status === 503 ? 'Gemini עמוס כרגע — נסו שוב בעוד דקה' : 'הניתוח האוטומטי נכשל — מלאו את השדות ידנית', retryable);
 	}
 	const cand = data?.candidates?.[0];
 	if (data?.promptFeedback?.blockReason || cand?.finishReason === 'SAFETY') {
