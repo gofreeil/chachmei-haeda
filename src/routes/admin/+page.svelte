@@ -1432,6 +1432,7 @@
 					{:else if isLimited}
 						<span class="mr-2 inline-block align-middle px-3 py-1 rounded-full bg-blue-500 border border-blue-600 text-white text-sm font-black whitespace-nowrap">🛠️ אדמין תוכן</span>
 					{/if}
+					<a href="https://gofreeil.com/contracts/courts_reconciliation" class="mr-2 inline-block align-middle px-3 py-1 rounded-full border border-sky-400/50 bg-sky-500/15 text-sky-200 text-sm font-bold whitespace-nowrap hover:bg-sky-500/25">📜 ההסכם</a>
 				</p>
 			</div>
 			<button
