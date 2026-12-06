@@ -3,6 +3,7 @@
 	import { goto } from '$app/navigation';
 	import HebrewDateInput from '$lib/components/HebrewDateInput.svelte';
 	import PdfAttach from '$lib/components/PdfAttach.svelte';
+	import WhatIsItVideo from '$lib/components/WhatIsItVideo.svelte';
 	import type { PdfRef } from '$lib/pdfAttachment';
 	import { analyzePdfText, stripHeaderLines, tagsToField, type PdfAnalysis, type PdfDocType } from '$lib/pdfAnalyze';
 	import { articles as staticArticles, type Article } from '$lib/data/articles';
@@ -1093,6 +1094,11 @@
 	const knownTagNames = $derived([...new Set(managedArticles.flatMap((a) => (a.tags ?? []).map(fmtAny)).filter(Boolean))]);
 	let autoPdf = $state<PdfRef | null>(null);
 
+	// סרטון ההסבר "ייבוא PDF אוטומטי" — וידאו 132 בטלוויזיה (tv.gofreeil.com), קובץ MP4 ישיר.
+	// אם הסרטון יוחלף או יקודד מחדש שם, צריך לעדכן כאן את התיקייה.
+	const PDF_IMPORT_VIDEO_DIR = 'https://tv.gofreeil.com/videos/video_261206163232_v4d79';
+	const PDF_IMPORT_VIDEO = { src: `${PDF_IMPORT_VIDEO_DIR}/index.mp4`, poster: `${PDF_IMPORT_VIDEO_DIR}/video_261206163232_v4d79.jpg` };
+
 	async function analyzeOrNull(text: string, hint?: PdfDocType): Promise<{ ai: PdfAnalysis | null; error: string }> {
 		try {
 			return { ai: await analyzePdfText(text, { hint, knownNames: knownRabbiNames, knownTags: knownTagNames }), error: '' };
@@ -1484,7 +1490,11 @@
 					onText={importPdfAuto}
 					buttonLabel="📥 ייבוא PDF אוטומטי"
 					hint="מזהה מאמר / פסק דין, עובר ללשונית הנכונה וממלא את הטופס"
-				/>
+				>
+					{#snippet help()}
+						<WhatIsItVideo src={PDF_IMPORT_VIDEO.src} poster={PDF_IMPORT_VIDEO.poster} title="ייבוא PDF אוטומטי — הסבר" duration="2:12" />
+					{/snippet}
+				</PdfAttach>
 			</div>
 		{/if}
 

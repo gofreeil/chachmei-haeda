@@ -2,6 +2,7 @@
 	// העלאת PDF בטופס אדמין: (1) הקובץ עולה לשרת ומצורף לתוכן, (2) הטקסט שבו מחולץ
 	// בדפדפן ומוצע להטמעה בשדה הטקסט של הטופס. שני הצעדים בלתי-תלויים — כשחילוץ הטקסט
 	// נכשל (PDF סרוק) הקובץ עדיין מצורף.
+	import type { Snippet } from 'svelte';
 	import { uploadPdf, formatPdfSize, MAX_PDF_MB, type PdfRef } from '$lib/pdfAttachment';
 	import { extractPdfText } from '$lib/pdfText';
 
@@ -10,7 +11,8 @@
 		onText,
 		textLabel = 'טקסט המאמר',
 		buttonLabel = '📄 העלאת קובץ PDF',
-		hint = 'הטקסט והשדות מולאים אוטומטית'
+		hint = 'הטקסט והשדות מולאים אוטומטית',
+		help
 	}: {
 		pdf?: PdfRef | null;
 		/**
@@ -22,6 +24,8 @@
 		textLabel?: string;
 		buttonLabel?: string;
 		hint?: string;
+		/** צמוד לכפתור ההעלאה, למשל "מה זה?" עם סרטון הסבר */
+		help?: Snippet;
 	} = $props();
 
 	let busy = $state(false);
@@ -107,6 +111,7 @@
 			{busy ? '⏳ מעלה ומנתח…' : buttonLabel}
 			<input type="file" accept="application/pdf,.pdf" class="hidden" onchange={onPick} disabled={busy} />
 		</label>
+		{@render help?.()}
 		<span class="text-xs text-gray-400">או גררו לכאן · עד {MAX_PDF_MB}MB · {hint}</span>
 	</div>
 
