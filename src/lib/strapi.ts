@@ -426,9 +426,26 @@ export function isSuperAdminEmail(email: string | null | undefined): boolean {
 	return SUPER_ADMIN_EMAILS.has(email.trim().toLowerCase());
 }
 
+/** "כניסה כמשתמש רגיל" (ViewAsUser.svelte): מנהל/ת שהדליק/ה את המתג נחשב/ת משתמש רגיל
+ *  עד שיכבה אותו. ההרשאות באתר הזה נבדקות בדפדפן, ולכן גם העוגייה נקראת כאן. */
+export function viewingAsUser(): boolean {
+	return typeof document !== 'undefined' && /(?:^|;\s*)view_as_user=1(?:;|$)/.test(document.cookie);
+}
+
+/** מנהל/ת באתר, בלי להתחשב במתג "כניסה כמשתמש רגיל" — רק כדי להציע את המתג עצמו */
+export function isRealChachmeiAdmin(user: StrapiUser | null | undefined): boolean {
+	if (!user) return false;
+	if (isSuperAdminEmail(user.email)) return true;
+	if (user.app_role === 'super_admin' || user.app_role === 'ch_admin') return true;
+	const t = user.role?.type?.toLowerCase();
+	const n = user.role?.name?.toLowerCase();
+	return t === 'chachmei_editor' || t === 'super_admin' || n === 'chachmei editor' || n === 'chachmei admin';
+}
+
 /** האם המשתמש רשאי לערוך תוכן בחכמי העדה */
 export function isChachmeiAdmin(user: StrapiUser | null | undefined): boolean {
 	if (!user) return false;
+	if (viewingAsUser()) return false;
 	if (isSuperAdminEmail(user.email)) return true;
 	if (user.app_role === 'super_admin' || user.app_role === 'ch_admin') return true;
 	const roleType = user.role?.type?.toLowerCase();
@@ -442,6 +459,7 @@ export function isChachmeiAdmin(user: StrapiUser | null | undefined): boolean {
 /** סופר-אדמין — בעלי האתר. בנוסף לתוכן: מנהל אדמינים ואת חתימות האמנה. */
 export function isSuperAdmin(user: StrapiUser | null | undefined): boolean {
 	if (!user) return false;
+	if (viewingAsUser()) return false;
 	if (isSuperAdminEmail(user.email)) return true;
 	if (user.app_role === 'super_admin') return true;
 	return user.role?.type?.toLowerCase() === 'super_admin';

@@ -17,7 +17,8 @@
 	import { t, locale } from "svelte-i18n";
 	import { get } from "svelte/store";
 	import { onMount } from "svelte";
-	import { getCurrentUser, strapiLogout, syncSharedSession, type StrapiUser } from "$lib/strapi";
+	import { getCurrentUser, strapiLogout, syncSharedSession, isRealChachmeiAdmin, type StrapiUser } from "$lib/strapi";
+	import ViewAsUser from "$lib/components/ViewAsUser.svelte";
 	import { refreshSignedCharter, hasSignedCharter } from "$lib/services/charter-service";
 	import { PARENT_BRAND } from "$lib/seo";
 
@@ -90,6 +91,8 @@
 <MobileAdsDrawer currentUser={undefined} layoutUser={undefined} />
 <MobileAdPopup />
 <div class="min-h-screen flex flex-col bg-[#f0e3b8]">
+	<!-- מתג "כניסה כמשתמש רגיל" למנהלים (צף בפינה) -->
+	<ViewAsUser admin={isRealChachmeiAdmin(currentUser)} />
 	<Header {currentUser} onLogout={handleLogout} />
 
 	<div class="layout-container flex-grow">
