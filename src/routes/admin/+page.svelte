@@ -1484,7 +1484,7 @@
 
 		<!-- ייבוא PDF אוטומטי: מזהה מאמר/פסק דין, עובר ללשונית הנכונה וממלא את הטופס -->
 		{#if ['hearings', 'rulings', 'articles', 'videos', 'news', 'qa', 'rabbis'].includes(activeTab)}
-			<div class="mb-4">
+			<div class="mb-4 mt-4">
 				<PdfAttach
 					bind:pdf={autoPdf}
 					onText={importPdfAuto}

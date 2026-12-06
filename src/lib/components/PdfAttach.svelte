@@ -98,7 +98,7 @@
 <div
 	role="group"
 	aria-label="קובץ PDF"
-	class="rounded-xl border-2 border-dashed p-3 transition-colors {dragging ? 'border-blue-400 bg-blue-500/10' : 'border-white/20 bg-black/10'}"
+	class="relative rounded-xl border-2 border-dashed p-3 transition-colors {dragging ? 'border-blue-400 bg-blue-500/10' : 'border-white/20 bg-black/10'}"
 	ondragover={(e) => {
 		e.preventDefault();
 		dragging = true;
@@ -111,9 +111,18 @@
 			{busy ? '⏳ מעלה ומנתח…' : buttonLabel}
 			<input type="file" accept="application/pdf,.pdf" class="hidden" onchange={onPick} disabled={busy} />
 		</label>
-		{@render help?.()}
 		<span class="text-xs text-gray-400">או גררו לכאן · עד {MAX_PDF_MB}MB · {hint}</span>
 	</div>
+
+	{#if help}
+		<!-- תג בפינה העליונה של הבאנר, חציו בפנים וחציו בחוץ; רקע מלא כדי שהמסגרת המקווקוות לא תחצה אותו -->
+		<span
+			class="absolute top-0 left-3 -translate-y-1/2 flex items-center rounded-full shadow-sm"
+			style="background:#fffaf0;border:1px solid #d6c9a8;padding:2px 2px 2px 8px;"
+		>
+			{@render help()}
+		</span>
+	{/if}
 
 	{#if pdf}
 		<div class="mt-2 flex items-center gap-2 text-sm flex-wrap">
