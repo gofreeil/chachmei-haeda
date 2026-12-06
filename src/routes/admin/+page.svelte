@@ -1096,8 +1096,8 @@
 
 	// סרטון ההסבר "ייבוא PDF אוטומטי" — וידאו 132 בטלוויזיה (tv.gofreeil.com), קובץ MP4 ישיר.
 	// אם הסרטון יוחלף או יקודד מחדש שם, צריך לעדכן כאן את התיקייה.
-	const PDF_IMPORT_VIDEO_DIR = 'https://tv.gofreeil.com/videos/video_261206163232_v4d79';
-	const PDF_IMPORT_VIDEO = { src: `${PDF_IMPORT_VIDEO_DIR}/index.mp4`, poster: `${PDF_IMPORT_VIDEO_DIR}/video_261206163232_v4d79.jpg` };
+	const PDF_IMPORT_VIDEO_BASE = 'https://tv.gofreeil.com/videos/merged_6b1590a3115bd9.32700268/merged_6b1590a3115bd9.32700268';
+	const PDF_IMPORT_VIDEO = { src: `${PDF_IMPORT_VIDEO_BASE}.mp4`, poster: `${PDF_IMPORT_VIDEO_BASE}.jpg` };
 
 	async function analyzeOrNull(text: string, hint?: PdfDocType): Promise<{ ai: PdfAnalysis | null; error: string }> {
 		try {
@@ -1492,7 +1492,7 @@
 					hint="מזהה מאמר / פסק דין, עובר ללשונית הנכונה וממלא את הטופס"
 				>
 					{#snippet help()}
-						<WhatIsItVideo src={PDF_IMPORT_VIDEO.src} poster={PDF_IMPORT_VIDEO.poster} title="ייבוא PDF אוטומטי — הסבר" duration="2:12" />
+						<WhatIsItVideo src={PDF_IMPORT_VIDEO.src} poster={PDF_IMPORT_VIDEO.poster} title="ייבוא PDF אוטומטי — הסבר" duration="1:58" />
 					{/snippet}
 				</PdfAttach>
 			</div>
