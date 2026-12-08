@@ -403,6 +403,8 @@ export async function strapiGoogleExchange(allQueryParams: URLSearchParams): Pro
 
 export async function getCurrentUser(): Promise<StrapiUser | null> {
 	if (!getJwt()) return null;
+	// "הכנס כאורח" (תפריט הפרופיל): הטוקן נשאר, רק לא מזוהים
+	if (typeof document !== 'undefined' && /(?:^|;\s*)view_as_user=guest(?:;|$)/.test(document.cookie)) return null;
 	try {
 		const data = await strapiGet<StrapiUser>('users/me?populate=role', {}, { needAuth: true });
 		return data ?? null;
@@ -460,6 +462,8 @@ export function isChachmeiAdmin(user: StrapiUser | null | undefined): boolean {
 export function isSuperAdmin(user: StrapiUser | null | undefined): boolean {
 	if (!user) return false;
 	if (viewingAsUser()) return false;
+	// סופר-אדמין שבחר "התחבר כאדמין"
+	if (typeof document !== 'undefined' && /(?:^|;\s*)view_as_user=admin(?:;|$)/.test(document.cookie)) return false;
 	if (isSuperAdminEmail(user.email)) return true;
 	if (user.app_role === 'super_admin') return true;
 	return user.role?.type?.toLowerCase() === 'super_admin';

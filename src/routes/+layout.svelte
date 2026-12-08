@@ -18,7 +18,7 @@
 	import { t, locale } from "svelte-i18n";
 	import { get } from "svelte/store";
 	import { onMount } from "svelte";
-	import { getCurrentUser, strapiLogout, syncSharedSession, isRealChachmeiAdmin, type StrapiUser } from "$lib/strapi";
+	import { getCurrentUser, strapiLogout, syncSharedSession, isRealChachmeiAdmin, isSuperAdmin, type StrapiUser } from "$lib/strapi";
 	import ViewAsUser from "$lib/components/ViewAsUser.svelte";
 	import { refreshSignedCharter, hasSignedCharter } from "$lib/services/charter-service";
 	import { PARENT_BRAND } from "$lib/seo";
@@ -96,7 +96,7 @@
 	<ViewAsUser admin={isRealChachmeiAdmin(currentUser)} />
 <ProfileQuickMenu
 	items={currentUser ? [{ href: '/profile?tab=messages', icon: '✉️', label: 'הודעות אישיות' }, { href: '/profile?tab=cases', icon: '📂', label: 'התיקים שלי' }, { href: '/profile?tab=rulings', icon: '📋', label: 'פסקים ודיונים' }, { href: '/profile?tab=profile', icon: '👤', label: 'פרטים אישיים' }, { href: '/heichal-hamishpat?open=request-hearing', icon: '⚖️', label: 'פתיחת תיק' }] : []}
-	adminItems={[{ href: '/admin', icon: '🛡️', label: 'ניהול' }, { href: '/admin/ads', icon: '📢', label: 'ניהול פרסומות' }]} userToggle={{ admin: isRealChachmeiAdmin(currentUser) }}
+	adminItems={[{ href: '/admin', icon: '🛡️', label: 'ניהול' }, { href: '/admin/ads', icon: '📢', label: 'ניהול פרסומות' }]} userToggle={{ guest: true, admin: isRealChachmeiAdmin(currentUser), superAdmin: isSuperAdmin(currentUser) }}
 />
 	<Header {currentUser} onLogout={handleLogout} />
 
