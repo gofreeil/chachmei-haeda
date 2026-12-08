@@ -2,6 +2,7 @@
 	import "../app.css";
 	import "flag-icons/css/flag-icons.min.css";
 	import "$lib/i18n";
+	import ProfileQuickMenu from '$lib/components/ProfileQuickMenu.svelte';
 	import Header from "$lib/components/Header.svelte";
 	import RightAdBanner from "$lib/components/RightAdBanner.svelte";
 	import AdsSidebar from "$lib/components/AdsSidebar.svelte";
@@ -93,6 +94,10 @@
 <div class="min-h-screen flex flex-col bg-[#f0e3b8]">
 	<!-- מתג "כניסה כמשתמש רגיל" למנהלים (צף בפינה) -->
 	<ViewAsUser admin={isRealChachmeiAdmin(currentUser)} />
+<ProfileQuickMenu
+	items={currentUser ? [{ href: '/profile?tab=messages', icon: '✉️', label: 'הודעות אישיות' }, { href: '/profile?tab=cases', icon: '📂', label: 'התיקים שלי' }, { href: '/profile?tab=rulings', icon: '📋', label: 'פסקים ודיונים' }, { href: '/profile?tab=profile', icon: '👤', label: 'פרטים אישיים' }, { href: '/heichal-hamishpat?open=request-hearing', icon: '⚖️', label: 'פתיחת תיק' }] : []}
+	adminItems={[{ href: '/admin', icon: '🛡️', label: 'ניהול' }, { href: '/admin/ads', icon: '📢', label: 'ניהול פרסומות' }]} userToggle={{ admin: isRealChachmeiAdmin(currentUser) }}
+/>
 	<Header {currentUser} onLogout={handleLogout} />
 
 	<div class="layout-container flex-grow">

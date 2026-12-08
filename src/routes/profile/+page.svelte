@@ -5,6 +5,7 @@
 	import { getCurrentUser, strapiLogout, isChachmeiAdmin, isSuperAdmin, type StrapiUser } from '$lib/strapi';
 	import { hasSignedCharter, refreshSignedCharter } from '$lib/services/charter-service';
 	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import { t, locale } from 'svelte-i18n';
 	import { get } from 'svelte/store';
 	import { formatDual } from '$lib/hebrewDate';
@@ -82,6 +83,12 @@
 	// סטטוס חתימה על אמנת המוסר — מוצג רק אחרי שהבדיקה הסתיימה, כדי לא להציג
 	// "לא חתום" לרגע למי שכן חתם
 	let charterChecked = $state(false);
+
+	// קישור ישיר ללשונית: /profile?tab=messages
+	$effect(() => {
+		const tab = page.url.searchParams.get('tab');
+		if (tab && ['overview', 'messages', 'cases', 'rulings', 'profile'].includes(tab)) activeTab = tab as Tab;
+	});
 
 	onMount(async () => {
 		// קודם בודקים אם המשתמש מחובר ל-Strapi (Google/local)
