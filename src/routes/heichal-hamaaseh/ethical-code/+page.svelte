@@ -97,7 +97,12 @@
 			return;
 		}
 		setTimeout(() => { showCelebration = true; }, 700);
-		setTimeout(() => { goto('/charter-index'); }, 4200);
+		// נפתח מאתר אחות (?return=...) - סוגרים את החלון וחוזרים לכרטיס שם
+		const fromSister = new URLSearchParams(window.location.search).has('return');
+		setTimeout(() => {
+			if (fromSister) { window.close(); setTimeout(() => goto('/charter-index'), 600); }
+			else goto('/charter-index');
+		}, fromSister ? 2500 : 4200);
 	}
 
 	afterNavigate(async () => {
