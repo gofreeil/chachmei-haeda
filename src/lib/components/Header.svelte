@@ -9,6 +9,7 @@
 
     interface Props {
         currentUser?: any;
+        authPending?: boolean;
         onLogout?: () => void;
         onShowAuth?: () => void;
     }
@@ -18,7 +19,7 @@
     import FullAdModal from "$lib/components/FullAdModal.svelte";
     import SignupTip from "$lib/components/SignupTip.svelte";
 
-    let { currentUser, onLogout, onShowAuth }: Props = $props();
+    let { currentUser, authPending = false, onLogout, onShowAuth }: Props = $props();
 
     // תמונת הפרופיל לא נטענה (קישור שפג / חסום) → חוזרים לאות הראשונה
     let avatarBroken = $state(false);
@@ -546,7 +547,7 @@
                                     >
                                         {tFn('register_btn')}
                                     </a>
-                                    <SignupTip href="/signup" from="#ea580c" to="#dc2626" hidden={!isHebrew} />
+                                    <SignupTip href="/signup" from="#ea580c" to="#dc2626" hidden={!isHebrew || authPending} />
                                 </span>
                             </div>
                         {/if}
@@ -818,7 +819,7 @@
                                 >
                                     {tFn('register_btn')}
                                 </a>
-                                <SignupTip href="/signup" from="#ea580c" to="#dc2626" hidden={!isHebrew} />
+                                <SignupTip href="/signup" from="#ea580c" to="#dc2626" hidden={!isHebrew || authPending} />
                             </span>
                         </div>
                     {/if}

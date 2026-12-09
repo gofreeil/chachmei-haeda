@@ -26,12 +26,22 @@
 	let open = $state(false);
 	const visible = $derived(open && !hidden && !AUTH_PAGE.test($page.url.pathname));
 
+	let mounted = $state(false);
+	let dismissed = false;
 	onMount(() => {
 		try {
-			if (sessionStorage.getItem(KEY) === '1') return;
+			if (sessionStorage.getItem(KEY) === '1') dismissed = true;
 		} catch {
 			/* אחסון חסום */
 		}
+		mounted = true;
+	});
+
+	// הטיימר מתחיל רק כשהבועה באמת מותרת להצגה (אחרי שהזיהוי הסתיים), פעם אחת בלבד
+	let started = false;
+	$effect(() => {
+		if (!mounted || dismissed || hidden || started) return;
+		started = true;
 		open = true;
 		const t = setTimeout(() => (open = false), SHOW_MS);
 		return () => clearTimeout(t);

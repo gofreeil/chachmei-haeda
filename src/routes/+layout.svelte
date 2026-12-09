@@ -18,7 +18,7 @@
 	import { t, locale } from "svelte-i18n";
 	import { get } from "svelte/store";
 	import { onMount } from "svelte";
-	import { getCurrentUser, strapiLogout, syncSharedSession, isRealChachmeiAdmin, isSuperAdmin, type StrapiUser } from "$lib/strapi";
+	import { getCurrentUser, getJwt, strapiLogout, syncSharedSession, isRealChachmeiAdmin, isSuperAdmin, type StrapiUser } from "$lib/strapi";
 	import ViewAsUser from "$lib/components/ViewAsUser.svelte";
 	import { refreshSignedCharter, hasSignedCharter } from "$lib/services/charter-service";
 	import { PARENT_BRAND } from "$lib/seo";
@@ -33,9 +33,36 @@
 		page.url.pathname.startsWith('/signup')
 	);
 
+	// עד שהזיהוי מול השרת מסתיים לא מציגים "לא רשום עדיין?" למי שכבר רשום.
+	let authPending = $state(true);
+	const USER_CACHE_KEY = 'chachmei-user-cache';
+
+	function cacheUser(u: StrapiUser | null) {
+		try {
+			if (u) localStorage.setItem(USER_CACHE_KEY, JSON.stringify(u));
+			else localStorage.removeItem(USER_CACHE_KEY);
+		} catch {
+			/* אחסון חסום */
+		}
+	}
+
 	onMount(async () => {
-		await syncSharedSession();
+		// טוקן קיים: מציגים מיד את המשתמש האחרון שנשמר (אווטאר/שם), ומאמתים מול השרת ברקע.
+		if (getJwt()) {
+			try {
+				const raw = localStorage.getItem(USER_CACHE_KEY);
+				if (raw) currentUser = JSON.parse(raw);
+			} catch {
+				/* מטמון פגום — מתעלמים */
+			}
+			// השרת נשאל במקביל לסנכרון העוגייה המשותפת, לא אחריו
+			void syncSharedSession();
+		} else {
+			await syncSharedSession(); // אולי מחוברים באתר אחר ברשת (adopt)
+		}
 		currentUser = await getCurrentUser();
+		cacheUser(currentUser);
+		authPending = false;
 		if (currentUser) refreshSignedCharter();
 	});
 
@@ -45,6 +72,7 @@
 	afterNavigate(async () => {
 		if (!currentUser) {
 			currentUser = await getCurrentUser();
+			cacheUser(currentUser);
 			if (currentUser) refreshSignedCharter();
 		}
 	});
@@ -52,6 +80,7 @@
 	function handleLogout() {
 		strapiLogout();
 		currentUser = null;
+		cacheUser(null);
 		hasSignedCharter.set(false);
 		goto('/');
 	}
@@ -98,7 +127,7 @@
 	items={currentUser ? [{ href: '/profile?tab=messages', icon: '✉️', label: 'הודעות אישיות' }, { href: '/profile?tab=cases', icon: '📂', label: 'התיקים שלי' }, { href: '/profile?tab=rulings', icon: '📋', label: 'פסקים ודיונים' }, { href: '/profile?tab=profile', icon: '👤', label: 'פרטים אישיים' }, { href: '/heichal-hamishpat?open=request-hearing', icon: '⚖️', label: 'פתיחת תיק' }] : []}
 	adminItems={[{ href: '/admin', icon: '🛡️', label: 'ניהול' }, { href: '/admin/ads', icon: '📢', label: 'ניהול פרסומות' }]} userToggle={{ guest: true, admin: isRealChachmeiAdmin(currentUser), superAdmin: isSuperAdmin(currentUser) }}
 />
-	<Header {currentUser} onLogout={handleLogout} />
+	<Header {currentUser} {authPending} onLogout={handleLogout} />
 
 	<div class="layout-container flex-grow">
 		<RightAdBanner />
