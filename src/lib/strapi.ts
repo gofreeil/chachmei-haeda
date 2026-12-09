@@ -332,7 +332,9 @@ export async function strapiLogin(identifier: string, password: string): Promise
 	if (!res.ok) {
 		const json = await res.json().catch(() => ({}));
 		const msg = json?.error?.message || `Login failed: ${res.status}`;
-		throw new Error(msg);
+		// StrapiError (יורש מ-Error): ההודעה זהה, ובנוסף הסטטוס — כדי שהדף יבדיל בין
+		// "פרטים שגויים" (400) לתקלת שרת (5xx) ויציג לכל אחד הודעה ופעולה משלו
+		throw new StrapiError(msg, res.status, json?.error?.message ?? '');
 	}
 	const data: StrapiLoginResult = await res.json();
 	setJwt(data.jwt);
@@ -352,7 +354,7 @@ export async function strapiRegister(input: {
 	if (!res.ok) {
 		const json = await res.json().catch(() => ({}));
 		const msg = json?.error?.message || `Register failed: ${res.status}`;
-		throw new Error(msg);
+		throw new StrapiError(msg, res.status, json?.error?.message ?? '');
 	}
 	const data: StrapiLoginResult = await res.json();
 	setJwt(data.jwt);

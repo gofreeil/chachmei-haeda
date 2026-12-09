@@ -1,5 +1,14 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import type { SubmitFunction } from '@sveltejs/kit';
+	import { t, locale } from 'svelte-i18n';
+	import { get } from 'svelte/store';
+	import FormFeedback from '$lib/components/FormFeedback.svelte';
+	import { enhanceErrorKey, formProblems, problemSummary, reportProblems, showFeedback } from '$lib/formFeedback';
+
+	let _loc = $state(get(locale));
+	$effect(() => locale.subscribe((l) => (_loc = l)));
+	const tFn = (k: string) => { void _loc; return get(t)(k) as string; };
 
 	let { data, form } = $props();
 
@@ -7,6 +16,10 @@
 	let confirm = $state('');
 	let show = $state(false);
 	let loading = $state(false);
+	// משוב ליד הכפתור: שדה חסר/קצר/לא זהה (הבדיקה שלנו), או תקלת רשת/שרת. תשובת השרת עצמה ב-form.error
+	let fbTitle = $state('');
+	let fbLines = $state<string[]>([]);
+	let clientMsg = $state('');
 
 	// מד חוזק פשוט: אורך + גיוון. לא חוסם דבר (המינימום היחיד הוא 6 תווים) - רק מכוון לסיסמה טובה יותר.
 	const strength = $derived.by(() => {
@@ -21,8 +34,46 @@
 	const LABELS = ['', 'חלשה', 'סבירה', 'טובה', 'חזקה'];
 	const BAR = ['bg-white/10', 'bg-red-500', 'bg-amber-500', 'bg-lime-500', 'bg-green-500'];
 	const mismatch = $derived(confirm.length > 0 && password !== confirm);
-	const canSubmit = $derived(password.length >= 6 && password === confirm && !loading);
 	const invalidLink = $derived(!data.code || !!form?.expired);
+
+	/**
+	 * שליחה סלחנית: הכפתור תמיד פעיל — כפתור כבוי נראה כמו "לחצתי ולא קרה כלום". לחיצה על
+	 * טופס חסר מסבירה מה חסר, ליד הכפתור (ובלי בועת הדפדפן, שלא מוצגת בדפדפן-פנים של
+	 * וואטסאפ/טלגרם). הכפתור לעולם לא נתקע, ותקלה לא מוחקת מה שהוקלד.
+	 */
+	const submitHandler: SubmitFunction = async ({ formElement, cancel }) => {
+		fbTitle = '';
+		fbLines = [];
+		clientMsg = '';
+		const problems = formProblems(formElement);
+		if (problems.length) {
+			cancel();
+			({ title: fbTitle, lines: fbLines } = problemSummary(problems, tFn));
+			await reportProblems(problems, 'rp-feedback');
+			return;
+		}
+		if (password !== confirm) {
+			cancel();
+			clientMsg = 'שתי הסיסמאות לא זהות. הקלידו אותה סיסמה בשני השדות.';
+			await showFeedback('rp-feedback');
+			(formElement.elements.namedItem('confirm') as HTMLInputElement | null)?.focus({ preventScroll: true });
+			return;
+		}
+		loading = true;
+		return async ({ result, update }) => {
+			try {
+				if (result.type === 'error') {
+					clientMsg = tFn(enhanceErrorKey(result.error));
+					await showFeedback('rp-feedback');
+					return;
+				}
+				await update({ reset: false });
+				if (result.type === 'failure') await showFeedback('rp-feedback');
+			} finally {
+				loading = false;
+			}
+		};
+	};
 </script>
 
 <svelte:head>
@@ -52,17 +103,7 @@
 				<p class="mt-2 text-sm leading-relaxed text-gray-400">נשאר רק לבחור סיסמה — ומיד אחרי זה תהיו מחוברים.</p>
 			</div>
 
-			<form
-				method="POST"
-				class="space-y-4"
-				use:enhance={() => {
-					loading = true;
-					return async ({ update }) => {
-						await update({ reset: false });
-						loading = false;
-					};
-				}}
-			>
+			<form method="POST" novalidate class="space-y-4" use:enhance={submitHandler}>
 				<input type="hidden" name="code" value={data.code} />
 
 				<label class="block">
@@ -116,16 +157,12 @@
 				</label>
 				{#if mismatch}<p role="alert" class="-mt-2 text-sm text-red-400">הסיסמאות עדיין לא זהות</p>{/if}
 
-				{#if form?.error}
-					<div role="alert" class="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-center text-sm text-red-400">
-						{form.error}
-					</div>
-				{/if}
+				<FormFeedback id="rp-feedback" title={fbTitle} lines={fbLines} message={clientMsg || form?.error || ''} />
 
 				<button
 					type="submit"
-					disabled={!canSubmit}
-					class="w-full rounded-2xl bg-gradient-to-r from-blue-500 to-purple-500 hover:opacity-90 px-4 py-3.5 font-bold text-white transition disabled:cursor-not-allowed disabled:opacity-50"
+					disabled={loading}
+					class="w-full rounded-2xl bg-gradient-to-r from-blue-500 to-purple-500 hover:opacity-90 px-4 py-3.5 font-bold text-white transition disabled:cursor-wait disabled:opacity-60"
 				>
 					{loading ? 'שומר…' : 'שמירת הסיסמה והתחברות'}
 				</button>

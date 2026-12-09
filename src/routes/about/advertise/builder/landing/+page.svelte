@@ -289,7 +289,9 @@
     // בקוד הלקוח, וגם ההגשה עצמה מאומתת שוב בשרת.
     let payCode = $state("");
     let payCodeOk = $state(false);
-    let payCodeError = $state(false);
+    // הודעה ליד הכפתור: "הקוד לא זוהה" רק כשהשרת באמת ענה שהוא לא הקוד. כשאין רשת / השרת
+    // נפל — אומרים את זה, ולא מאשימים את האיות; ושדה ריק מסביר מה חסר (במקום להיעלם בשקט)
+    let payCodeError = $state("");
     let payCodeChecking = $state(false);
     // תקופת הפרסום שהמפרסם בוחר — עוברת לאדמין ומקבעת את ברירת המחדל באישור.
     // נשמרת גם ל-localStorage כדי שהבילדר יציג "הפרסום ירוץ עד" לפי המסלול הזה.
@@ -305,23 +307,34 @@
     /** @param {SubmitEvent} e */
     async function tryPayCode(e) {
         e.preventDefault();
-        if (payCodeChecking || !payCode.trim()) return;
+        if (payCodeChecking) return;
+        if (!payCode.trim()) {
+            payCodeError = "כתבו את קוד הבעלים בשדה, ואז לחצו אישור";
+            return;
+        }
         payCodeChecking = true;
-        payCodeError = false;
+        payCodeError = "";
         try {
             const res = await fetch("/api/ads/verify-code", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ code: payCode }),
             });
-            const data = res.ok ? await res.json() : null;
+            if (!res.ok) {
+                payCodeError =
+                    res.status >= 500
+                        ? "יש תקלה זמנית אצלנו — הקוד שכתבתם נשאר בשדה, נסו שוב בעוד רגע"
+                        : "לא הצלחנו לבדוק את הקוד — נסו שוב";
+                return;
+            }
+            const data = await res.json().catch(() => null);
             if (data?.ok) {
                 payCodeOk = true;
             } else {
-                payCodeError = true;
+                payCodeError = "הקוד לא זוהה — בדקו את האיות ונסו שוב";
             }
         } catch {
-            payCodeError = true;
+            payCodeError = "אין חיבור לשרת — הקוד שכתבתם נשאר בשדה, בדקו את החיבור ונסו שוב";
         } finally {
             payCodeChecking = false;
         }
@@ -1055,7 +1068,7 @@
                             <button type="submit" class="pay-code-btn">אישור</button>
                         </form>
                         {#if payCodeError}
-                            <p class="pay-error">הקוד לא זוהה — בדקו את האיות ונסו שוב</p>
+                            <p class="pay-error" role="alert">{payCodeError}</p>
                         {/if}
                     {/if}
                 </div>

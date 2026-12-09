@@ -12,8 +12,20 @@ import {
 	type CharterStatus
 } from '$lib/data/charter';
 import { safeStrapiList, strapiGet, strapiPost, strapiPut, strapiDelete, getJwt } from '$lib/strapi';
+import { clipText, extractEmail, normalizePhone } from '$lib/fieldLimits';
 
 const COLLECTION = 'ch-charter-signatures';
+
+/**
+ * כל שדות הטקסט של החתימה הם `string` בסטראפי (varchar 255) — ערך ארוך יותר מפיל את
+ * כל השמירה ב-500. לכן מתאימים לפני השליחה (חיתוך, טלפון, אימייל מתוך טקסט מודבק),
+ * במקום לחסום או להיכשל. שדות הקלט בטפסים כבר מוגבלים; כאן רשת הביטחון.
+ */
+function cleanField(key: string, value: string): string {
+	if (key === 'phone') return normalizePhone(value);
+	if (key === 'email') return clipText(extractEmail(value) || value);
+	return clipText(value);
+}
 
 /** האם למשתמש המחובר יש חתימה בתוקף — משמש להסתרת באנר ההצטרפות בלייאאוט.
  *  מתעדכן ב-loadMyEntry (טעינה) וב-addSignatory (חתימה חדשה); מתאפס ביציאה. */
@@ -163,7 +175,7 @@ export async function selfUpdateSignatory(
 	const payload: Record<string, any> = {};
 	for (const [k, v] of Object.entries(fields)) {
 		if (v === undefined) continue;
-		payload[k] = typeof v === 'string' ? v.trim() : v;
+		payload[k] = typeof v === 'string' ? cleanField(k, v) : v;
 	}
 	// strapiPut בונה /api/<path>/<id> → כאן ה"מזהה" הוא <documentId>/self-update
 	const resp = await strapiPut<{ ok: boolean; data: StrapiCharterAttrs }>(
@@ -184,14 +196,15 @@ export async function addSignatory(input: {
 	acceptedTerms: boolean;
 }): Promise<CharterEntry> {
 	const payload = {
-		name: input.name.trim(),
-		businessName: input.businessName?.trim() || undefined,
-		role: input.role?.trim() || undefined,
-		city: input.city?.trim() || undefined,
-		email: input.email?.trim() || undefined,
-		phone: input.phone?.trim() || undefined,
-		birthDate: input.birthDate?.trim() || undefined,
-		idNumber: input.idNumber?.trim() || undefined,
+		name: cleanField('name', input.name),
+		businessName: cleanField('businessName', input.businessName ?? '') || undefined,
+		role: cleanField('role', input.role ?? '') || undefined,
+		city: cleanField('city', input.city ?? '') || undefined,
+		email: cleanField('email', input.email ?? '') || undefined,
+		phone: cleanField('phone', input.phone ?? '') || undefined,
+		birthDate: cleanField('birthDate', input.birthDate ?? '') || undefined,
+		// מספר זהות: בלי רווחים ומקפים שהוקלדו בדרך
+		idNumber: cleanField('idNumber', (input.idNumber ?? '').replace(/[\s-]/g, '')) || undefined,
 		status: 'signed' as CharterStatus,
 		signedDate: new Date().toISOString().slice(0, 10),
 		acceptedTerms: input.acceptedTerms
@@ -220,8 +233,8 @@ export async function updateSignatory(
 	const payload: Record<string, any> = {};
 	for (const [k, v] of Object.entries(fields)) {
 		if (v === undefined) continue;
-		const trimmed = typeof v === 'string' ? v.trim() : v;
-		payload[k] = trimmed === '' ? null : trimmed;
+		const cleaned = typeof v === 'string' ? cleanField(k, v) : v;
+		payload[k] = cleaned === '' ? null : cleaned;
 	}
 	if (Object.keys(payload).length === 0) return;
 	await strapiPut(COLLECTION, id, payload);
@@ -240,7 +253,7 @@ export async function disqualifyEntry(id: string, reason: string, by: string): P
 	await strapiPut(COLLECTION, id, {
 		status: 'disqualified',
 		disqualifiedReason: reason,
-		disqualifiedBy: by,
+		disqualifiedBy: clipText(by),
 		disqualifiedDate: new Date().toISOString().slice(0, 10)
 	});
 }

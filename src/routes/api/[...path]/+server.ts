@@ -11,13 +11,42 @@
 //  • אין CORS כאן — הבקשה היא same-origin, אז אין preflight כלל.
 //  • ה-JWT עובר בכותרת Authorization (לא בעוגיות), לכן די להעביר אותה כמו-שהיא.
 //  • OAuth (ניווט-דף-מלא) לא עובר כאן — הוא פונה ישירות לדומיין ה-API.
+//  • כל כתיבה (POST/PUT/PATCH/DELETE) שנכשלת נרשמת ליומן עם סיכום מה נשלח
+//    (מפתחות ואורכים, בלי תוכן אישי) — אחרת 500 גנרי של המאגר לא ניתן לשחזור.
+//  • 5xx של כתיבה: ניסיון חוזר אחד אחרי 1.5 שניות (ראו writeRetryable).
 // ─────────────────────────────────────────────────────────────
 import type { RequestHandler } from './$types';
+import { summarizeForLog } from '$lib/fieldLimits';
 
 const BACKEND = 'https://api.gofreeil.com';
 
 // כותרות שאסור להעביר הלאה (hop-by-hop / כאלה שיסביבו בעיה).
 const SKIP_REQUEST_HEADERS = new Set(['host', 'connection', 'content-length', 'accept-encoding']);
+
+const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const RETRY_DELAY_MS = 1500;
+
+/**
+ * האם כדאי לנסות שוב אחרי 5xx. הרשמה/התחברות לעולם לא (אסור ליצור משתמש פעמיים,
+ * ולא רוצים להכפיל ניסיונות סיסמה), ולא העלאת קבצים. POST: רק 500/503 — השרת
+ * נכשל לפני שכתב; 502/504 הם שער שנתקע וייתכן שהכתיבה כן הצליחה (כפילות).
+ * PUT/PATCH/DELETE אידמפוטנטיים, ולכן חוזרים על כל 5xx.
+ */
+function writeRetryable(method: string, path: string, status: number): boolean {
+	if (status < 500 || path.startsWith('auth/') || path.startsWith('upload')) return false;
+	return method === 'POST' ? status === 500 || status === 503 : true;
+}
+
+/** סיכום גוף בקשה ליומן — בלי תוכן אישי (מפתחות ואורכים בלבד) */
+function summarizeBody(buf: ArrayBuffer | undefined, contentType: string): string {
+	if (!buf || buf.byteLength === 0) return 'empty';
+	if (!/json/i.test(contentType) || buf.byteLength > 2_000_000) return `${contentType || 'unknown'} ${buf.byteLength}B`;
+	try {
+		return `${buf.byteLength}B ${JSON.stringify(summarizeForLog(JSON.parse(new TextDecoder().decode(buf))))}`;
+	} catch {
+		return `${buf.byteLength}B (not json)`;
+	}
+}
 
 const handle: RequestHandler = async ({ params, request, url }) => {
 	const path = params.path ?? '';
@@ -28,15 +57,24 @@ const handle: RequestHandler = async ({ params, request, url }) => {
 		if (!SKIP_REQUEST_HEADERS.has(key.toLowerCase())) headers.set(key, value);
 	}
 
-	const init: RequestInit = { method: request.method, headers };
-	if (request.method !== 'GET' && request.method !== 'HEAD') {
-		init.body = await request.arrayBuffer();
-	}
+	const isWrite = WRITE_METHODS.has(request.method);
+	const body = request.method !== 'GET' && request.method !== 'HEAD' ? await request.arrayBuffer() : undefined;
+	const send = () => fetch(target, { method: request.method, headers, ...(body ? { body } : {}) });
 
 	let upstream: Response;
 	try {
-		upstream = await fetch(target, init);
-	} catch {
+		upstream = await send();
+		if (isWrite && writeRetryable(request.method, path, upstream.status)) {
+			console.warn(`[proxy] ${upstream.status} on ${request.method} /api/${path}, retrying once`);
+			await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
+			upstream = await send();
+		}
+	} catch (err) {
+		if (isWrite) {
+			console.error(
+				`[proxy] ${request.method} /api/${path} unreachable: ${err instanceof Error ? err.message : err} | sent: ${summarizeBody(body, headers.get('content-type') ?? '')}`
+			);
+		}
 		return new Response(JSON.stringify({ error: { message: 'Upstream unreachable' } }), {
 			status: 502,
 			headers: { 'content-type': 'application/json' }
@@ -53,8 +91,18 @@ const handle: RequestHandler = async ({ params, request, url }) => {
 	// 204/205/304 חייבים גוף null — אחרת new Response זורק, וכל מחיקה (Strapi מחזיר
 	// 204) הגיעה לדפדפן כ-500 למרות שבוצעה בשרת.
 	const nullBody = upstream.status === 204 || upstream.status === 205 || upstream.status === 304;
-	const body = nullBody ? null : await upstream.arrayBuffer();
-	return new Response(body, { status: upstream.status, headers: outHeaders });
+	const out = nullBody ? null : await upstream.arrayBuffer();
+
+	// כשל כתיבה: הסטטוס, מה שהמאגר ענה, ומה נשלח (בלי תוכן אישי). הרשמה/התחברות
+	// שנכשלות נרשמות כאן גם הן — כך אפשר לבדוק "לא הצלחתי להירשם" בלי לנחש.
+	if (isWrite && upstream.status >= 400) {
+		const reply = out ? new TextDecoder().decode(out).slice(0, 300) : '';
+		const log = upstream.status >= 500 ? console.error : console.warn;
+		log(
+			`[proxy] write failed: ${request.method} /api/${path} → ${upstream.status}: ${reply} | sent: ${summarizeBody(body, headers.get('content-type') ?? '')}`
+		);
+	}
+	return new Response(out, { status: upstream.status, headers: outHeaders });
 };
 
 export const GET = handle;

@@ -21,6 +21,7 @@
 import { error } from '@sveltejs/kit';
 import { strapiGet, strapiPost, strapiPut, getStrapiMe, StrapiContentTypeError } from './strapiClient';
 import { roleOf, ADMIN_ROLES } from './adsAdmin';
+import { clipText, normalizePhone } from '../fieldLimits';
 import { resolveAdminUserIds } from './adsNotify';
 import {
     createRoom,
@@ -232,7 +233,7 @@ function describe(meta: CaseMeta): string {
     ].join('');
 }
 
-const clip = (v: unknown, max: number) => String(v ?? '').trim().slice(0, max);
+const clip = (v: unknown, max: number) => clipText(v, max);
 
 export interface NewCaseInput {
     nickname: string;
@@ -249,17 +250,22 @@ export async function createCase(viewer: CaseViewer, raw: Partial<NewCaseInput>,
     const input: NewCaseInput = {
         nickname: clip(raw.nickname, 120),
         plaintiffName: clip(raw.plaintiffName, 120),
-        plaintiffPhone: clip(raw.plaintiffPhone, 30),
+        plaintiffPhone: normalizePhone(raw.plaintiffPhone, 30),
         defendantName: clip(raw.defendantName, 120),
-        defendantPhone: clip(raw.defendantPhone, 30),
+        defendantPhone: normalizePhone(raw.defendantPhone, 30),
         subject: clip(raw.subject, 300),
         details: clip(raw.details, 5000),
         proposedDate: clip(raw.proposedDate, 10),
     };
-    if (!input.nickname || !input.plaintiffName || !input.defendantName || !input.subject) {
-        throw error(400, 'חסרים פרטים בתיק');
-    }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.proposedDate)) throw error(400, 'תאריך לא תקין');
+    // אומרים מה חסר — לא "חסרים פרטים" סתם
+    const missing = [
+        !input.nickname && 'כינוי לדיון',
+        !input.plaintiffName && 'שם התובע',
+        !input.defendantName && 'שם הנתבע',
+        !input.subject && 'נושא',
+    ].filter(Boolean);
+    if (missing.length) throw error(400, `חסר למלא: ${missing.join(', ')}`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.proposedDate)) throw error(400, 'תאריך הדיון לא תקין — בחרו מחדש את התאריך');
 
     const now = new Date().toISOString();
     const meta: CaseMeta = {
@@ -282,19 +288,26 @@ export async function createCase(viewer: CaseViewer, raw: Partial<NewCaseInput>,
         createdAt: now,
     };
 
-    const res = await strapiPost<{ data: StrapiRequest }>(ENDPOINT, {
-        data: {
-            requesterName: input.plaintiffName,
-            requesterPhone: input.plaintiffPhone || undefined,
-            requesterEmail: viewer.email || undefined,
-            oppositeParty: input.defendantName,
-            caseDescription: describe(meta),
-            documentsNotes: JSON.stringify(meta),
-            status: 'pending',
-        },
-    });
+    let res: { data: StrapiRequest };
+    try {
+        res = await strapiPost<{ data: StrapiRequest }>(ENDPOINT, {
+            data: {
+                requesterName: input.plaintiffName,
+                requesterPhone: input.plaintiffPhone || undefined,
+                requesterEmail: clip(viewer.email, 255) || undefined,
+                oppositeParty: input.defendantName,
+                caseDescription: describe(meta),
+                documentsNotes: JSON.stringify(meta),
+                status: 'pending',
+            },
+        });
+    } catch (err) {
+        // הסטטוס, תשובת המאגר וסיכום מה נשלח כבר נרשמו ב-strapiClient (בלי תוכן אישי)
+        console.error('[cases] create failed:', err instanceof Error ? err.message.slice(0, 200) : err);
+        throw error(502, 'שמירת התיק נכשלה בגלל תקלה זמנית אצלנו. מה שהוקלד נשאר בטופס — נסו שוב בעוד רגע.');
+    }
     const id = String(res?.data?.documentId ?? '');
-    if (!id) throw error(502, 'שמירת התיק נכשלה');
+    if (!id) throw error(502, 'שמירת התיק נכשלה בגלל תקלה זמנית אצלנו. מה שהוקלד נשאר בטופס — נסו שוב בעוד רגע.');
     const link = `${siteOrigin}/case/${id}`;
     await Promise.all([notifyAdminsNewCase(meta, link), notifyDefendant(meta, link)]);
     return publicView({ id, status: 'pending', meta }, viewer);

@@ -6,6 +6,8 @@
 	import { loadActivity } from '$lib/services/activity-service';
 	import HeichalHeader from '$lib/components/HeichalHeader.svelte';
 	import Pagination from '$lib/components/Pagination.svelte';
+	import MailFeedback from '$lib/components/MailFeedback.svelte';
+	import { formProblems, problemSummary, reportProblems, showFeedback } from '$lib/formFeedback';
 	import { t, locale } from 'svelte-i18n';
 	import { get } from 'svelte/store';
 	import { formatDual } from '$lib/hebrewDate';
@@ -29,6 +31,41 @@
 	let backendActivity = $state<ActivityItem[]>([]);
 	let currentPage = $state(1);
 
+	// שלושת הטפסים שולחים בדוא"ל (mailto). הבדיקה משלנו (novalidate): בועת ה-required של
+	// הדפדפן לא מוצגת בדפדפני-פנים, ושם הלחיצה נראית כאילו לא עשתה כלום.
+	const MAIL_TO = 'freedomhasbegun@gmail.com';
+	// מעל אורך כזה חלק מהלקוחות (Windows) לא פותחים את המייל בכלל, בלי שום הודעה
+	const MAILTO_MAX = 1900;
+
+	type MailKey = 'tip' | 'conv' | 'land';
+	type MailFb = { title: string; lines: string[]; mail: { subject: string; body: string } | null; tooLong: boolean };
+	const emptyFb = (): MailFb => ({ title: '', lines: [], mail: null, tooLong: false });
+	let mailFb = $state<Record<MailKey, MailFb>>({ tip: emptyFb(), conv: emptyFb(), land: emptyFb() });
+
+	/** בודק את הטופס, ואז פותח את תוכנת המייל. המשוב והדרך החלופית (העתקה / Gmail) יושבים ליד הכפתור */
+	async function submitByMail(e: SubmitEvent, key: MailKey, build: () => { subject: string; body: string }) {
+		e.preventDefault();
+		const slot = mailFb[key];
+		slot.mail = null;
+		slot.tooLong = false;
+		const problems = formProblems(e.currentTarget as HTMLFormElement);
+		if (problems.length) {
+			const s = problemSummary(problems, tFn);
+			slot.title = s.title;
+			slot.lines = s.lines;
+			await reportProblems(problems, `${key}-feedback`);
+			return;
+		}
+		slot.title = '';
+		slot.lines = [];
+		const mail = build();
+		const href = `mailto:${MAIL_TO}?subject=${encodeURIComponent(mail.subject)}&body=${encodeURIComponent(mail.body)}`;
+		slot.mail = mail;
+		slot.tooLong = href.length > MAILTO_MAX;
+		await showFeedback(`${key}-feedback`);
+		if (!slot.tooLong) window.location.href = href;
+	}
+
 	// טופס "פדיון קרקעות"
 	let landOpen = $state(false);
 	let landName = $state('');
@@ -37,12 +74,10 @@
 	let landLocation = $state('');
 	let landDetails = $state('');
 
-	function handleLandSubmit(e: Event) {
-		e.preventDefault();
-		const subject = `${tFn('activity_email_land_subject_prefix')} - ${landAssetType} ${tFn('activity_email_land_subject_in')}${landLocation}`;
-		const body = `${tFn('activity_email_label_name')}: ${landName}\n${tFn('activity_email_label_contact')}: ${landContact}\n${tFn('activity_email_label_asset_type')}: ${landAssetType}\n${tFn('activity_email_label_location')}: ${landLocation}\n\n${tFn('activity_email_label_more_details')}:\n${landDetails}`;
-		window.location.href = `mailto:freedomhasbegun@gmail.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-	}
+	const buildLand = () => ({
+		subject: `${tFn('activity_email_land_subject_prefix')} - ${landAssetType} ${tFn('activity_email_land_subject_in')}${landLocation}`,
+		body: `${tFn('activity_email_label_name')}: ${landName}\n${tFn('activity_email_label_contact')}: ${landContact}\n${tFn('activity_email_label_asset_type')}: ${landAssetType}\n${tFn('activity_email_label_location')}: ${landLocation}\n\n${tFn('activity_email_label_more_details')}:\n${landDetails}`
+	});
 
 	// טופס "עזרה וליווי לגיור"
 	let convOpen = $state(false);
@@ -51,12 +86,10 @@
 	let convStatus = $state('');
 	let convDetails = $state('');
 
-	function handleConvSubmit(e: Event) {
-		e.preventDefault();
-		const subject = `${tFn('activity_email_conv_subject_prefix')} - ${convName}`;
-		const body = `${tFn('activity_email_label_sender_name')}: ${convName}\n${tFn('activity_email_label_contact')}: ${convContact}\n${tFn('activity_email_label_current_status')}: ${convStatus}\n\n${tFn('activity_email_label_how_to_help')}:\n${convDetails}`;
-		window.location.href = `mailto:freedomhasbegun@gmail.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-	}
+	const buildConv = () => ({
+		subject: `${tFn('activity_email_conv_subject_prefix')} - ${convName}`,
+		body: `${tFn('activity_email_label_sender_name')}: ${convName}\n${tFn('activity_email_label_contact')}: ${convContact}\n${tFn('activity_email_label_current_status')}: ${convStatus}\n\n${tFn('activity_email_label_how_to_help')}:\n${convDetails}`
+	});
 
 	// טופס "יש לך ידיעה?"
 	let tipOpen = $state(false);
@@ -65,12 +98,10 @@
 	let tipContent = $state('');
 	let tipContact = $state('');
 
-	function handleTipSubmit(e: Event) {
-		e.preventDefault();
-		const subject = `${tFn('activity_email_tip_subject_prefix')} - ${tipTitle}`;
-		const body = `${tFn('activity_email_label_sender_name')}: ${tipName}\n${tFn('activity_email_label_title')}: ${tipTitle}\n${tFn('activity_email_label_contact')}: ${tipContact}\n\n${tFn('activity_email_label_tip_content')}:\n${tipContent}`;
-		window.location.href = `mailto:freedomhasbegun@gmail.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-	}
+	const buildTip = () => ({
+		subject: `${tFn('activity_email_tip_subject_prefix')} - ${tipTitle}`,
+		body: `${tFn('activity_email_label_sender_name')}: ${tipName}\n${tFn('activity_email_label_title')}: ${tipTitle}\n${tFn('activity_email_label_contact')}: ${tipContact}\n\n${tFn('activity_email_label_tip_content')}:\n${tipContent}`
+	});
 
 	onMount(async () => {
 		try {
@@ -324,13 +355,14 @@
 				id="tip-form"
 				class="mt-3 rounded-2xl border-2 border-amber-400/60 bg-gradient-to-br from-amber-100/90 via-orange-100/85 to-amber-100/90 p-5 md:p-6 shadow-[0_8px_25px_rgba(180,83,9,0.25)]"
 			>
-				<form onsubmit={handleTipSubmit} class="grid grid-cols-1 md:grid-cols-2 gap-4">
+				<form onsubmit={(e) => submitByMail(e, 'tip', buildTip)} novalidate class="grid grid-cols-1 md:grid-cols-2 gap-4">
 					<div>
 						<label class="block text-sm font-bold text-amber-900 mb-1.5" for="tip-name">{tFn('activity_form_label_name')}</label>
 						<input
 							id="tip-name"
 							type="text"
 							bind:value={tipName}
+							maxlength="120"
 							required
 							placeholder={tFn('activity_form_placeholder_full_name')}
 							class="w-full px-3 py-2.5 rounded-lg bg-white/70 border border-amber-400/50 text-gray-900 placeholder-gray-500 focus:border-amber-600 focus:outline-none focus:ring-1 focus:ring-amber-600 transition-colors"
@@ -342,6 +374,7 @@
 							id="tip-contact"
 							type="text"
 							bind:value={tipContact}
+							maxlength="120"
 							required
 							placeholder={tFn('activity_form_placeholder_phone_email')}
 							class="w-full px-3 py-2.5 rounded-lg bg-white/70 border border-amber-400/50 text-gray-900 placeholder-gray-500 focus:border-amber-600 focus:outline-none focus:ring-1 focus:ring-amber-600 transition-colors"
@@ -353,6 +386,7 @@
 							id="tip-title"
 							type="text"
 							bind:value={tipTitle}
+							maxlength="200"
 							required
 							placeholder={tFn('activity_form_placeholder_tip_title')}
 							class="w-full px-3 py-2.5 rounded-lg bg-white/70 border border-amber-400/50 text-gray-900 placeholder-gray-500 focus:border-amber-600 focus:outline-none focus:ring-1 focus:ring-amber-600 transition-colors"
@@ -363,11 +397,15 @@
 						<textarea
 							id="tip-content"
 							bind:value={tipContent}
+							maxlength="4000"
 							required
 							rows="5"
 							placeholder={tFn('activity_form_placeholder_tip_content')}
 							class="w-full px-3 py-2.5 rounded-lg bg-white/70 border border-amber-400/50 text-gray-900 placeholder-gray-500 focus:border-amber-600 focus:outline-none focus:ring-1 focus:ring-amber-600 transition-colors resize-y"
 						></textarea>
+					</div>
+					<div class="md:col-span-2 empty:hidden">
+						<MailFeedback id="tip-feedback" title={mailFb.tip.title} lines={mailFb.tip.lines} mail={mailFb.tip.mail} tooLong={mailFb.tip.tooLong} to={MAIL_TO} tr={tFn} />
 					</div>
 					<div class="md:col-span-2 flex flex-col sm:flex-row items-center justify-between gap-3">
 						<p class="text-xs text-amber-900 max-w-md font-medium">
@@ -414,13 +452,14 @@
 				id="conv-form"
 				class="mt-3 rounded-2xl border-2 border-sky-400/60 bg-gradient-to-br from-sky-100/90 via-blue-100/85 to-sky-100/90 p-5 md:p-6 shadow-[0_8px_25px_rgba(2,132,199,0.25)]"
 			>
-				<form onsubmit={handleConvSubmit} class="grid grid-cols-1 md:grid-cols-2 gap-4">
+				<form onsubmit={(e) => submitByMail(e, 'conv', buildConv)} novalidate class="grid grid-cols-1 md:grid-cols-2 gap-4">
 					<div>
 						<label class="block text-sm font-bold text-sky-900 mb-1.5" for="conv-name">{tFn('activity_form_label_name')}</label>
 						<input
 							id="conv-name"
 							type="text"
 							bind:value={convName}
+							maxlength="120"
 							required
 							placeholder={tFn('activity_form_placeholder_full_name')}
 							class="w-full px-3 py-2.5 rounded-lg bg-white/70 border border-sky-400/50 text-gray-900 placeholder-gray-500 focus:border-sky-600 focus:outline-none focus:ring-1 focus:ring-sky-600 transition-colors"
@@ -432,6 +471,7 @@
 							id="conv-contact"
 							type="text"
 							bind:value={convContact}
+							maxlength="120"
 							required
 							placeholder={tFn('activity_form_placeholder_phone_email')}
 							class="w-full px-3 py-2.5 rounded-lg bg-white/70 border border-sky-400/50 text-gray-900 placeholder-gray-500 focus:border-sky-600 focus:outline-none focus:ring-1 focus:ring-sky-600 transition-colors"
@@ -443,6 +483,7 @@
 							id="conv-status"
 							type="text"
 							bind:value={convStatus}
+							maxlength="200"
 							placeholder={tFn('activity_form_placeholder_conv_status')}
 							class="w-full px-3 py-2.5 rounded-lg bg-white/70 border border-sky-400/50 text-gray-900 placeholder-gray-500 focus:border-sky-600 focus:outline-none focus:ring-1 focus:ring-sky-600 transition-colors"
 						/>
@@ -452,11 +493,15 @@
 						<textarea
 							id="conv-details"
 							bind:value={convDetails}
+							maxlength="4000"
 							required
 							rows="5"
 							placeholder={tFn('activity_form_placeholder_conv_details')}
 							class="w-full px-3 py-2.5 rounded-lg bg-white/70 border border-sky-400/50 text-gray-900 placeholder-gray-500 focus:border-sky-600 focus:outline-none focus:ring-1 focus:ring-sky-600 transition-colors resize-y"
 						></textarea>
+					</div>
+					<div class="md:col-span-2 empty:hidden">
+						<MailFeedback id="conv-feedback" title={mailFb.conv.title} lines={mailFb.conv.lines} mail={mailFb.conv.mail} tooLong={mailFb.conv.tooLong} to={MAIL_TO} tr={tFn} />
 					</div>
 					<div class="md:col-span-2 flex flex-col sm:flex-row items-center justify-between gap-3">
 						<p class="text-xs text-sky-900 max-w-md font-medium">
@@ -503,13 +548,14 @@
 				id="land-form"
 				class="mt-3 rounded-2xl border-2 border-emerald-400/60 bg-gradient-to-br from-emerald-100/90 via-green-100/85 to-emerald-100/90 p-5 md:p-6 shadow-[0_8px_25px_rgba(5,150,105,0.25)]"
 			>
-				<form onsubmit={handleLandSubmit} class="grid grid-cols-1 md:grid-cols-2 gap-4">
+				<form onsubmit={(e) => submitByMail(e, 'land', buildLand)} novalidate class="grid grid-cols-1 md:grid-cols-2 gap-4">
 					<div>
 						<label class="block text-sm font-bold text-emerald-900 mb-1.5" for="land-name">{tFn('activity_form_label_name')}</label>
 						<input
 							id="land-name"
 							type="text"
 							bind:value={landName}
+							maxlength="120"
 							required
 							placeholder={tFn('activity_form_placeholder_full_name')}
 							class="w-full px-3 py-2.5 rounded-lg bg-white/70 border border-emerald-400/50 text-gray-900 placeholder-gray-500 focus:border-emerald-600 focus:outline-none focus:ring-1 focus:ring-emerald-600 transition-colors"
@@ -521,6 +567,7 @@
 							id="land-contact"
 							type="text"
 							bind:value={landContact}
+							maxlength="120"
 							required
 							placeholder={tFn('activity_form_placeholder_phone_email')}
 							class="w-full px-3 py-2.5 rounded-lg bg-white/70 border border-emerald-400/50 text-gray-900 placeholder-gray-500 focus:border-emerald-600 focus:outline-none focus:ring-1 focus:ring-emerald-600 transition-colors"
@@ -546,6 +593,7 @@
 							id="land-location"
 							type="text"
 							bind:value={landLocation}
+							maxlength="200"
 							required
 							placeholder={tFn('activity_form_placeholder_land_location')}
 							class="w-full px-3 py-2.5 rounded-lg bg-white/70 border border-emerald-400/50 text-gray-900 placeholder-gray-500 focus:border-emerald-600 focus:outline-none focus:ring-1 focus:ring-emerald-600 transition-colors"
@@ -556,10 +604,14 @@
 						<textarea
 							id="land-details"
 							bind:value={landDetails}
+							maxlength="4000"
 							rows="4"
 							placeholder={tFn('activity_form_placeholder_land_details')}
 							class="w-full px-3 py-2.5 rounded-lg bg-white/70 border border-emerald-400/50 text-gray-900 placeholder-gray-500 focus:border-emerald-600 focus:outline-none focus:ring-1 focus:ring-emerald-600 transition-colors resize-y"
 						></textarea>
+					</div>
+					<div class="md:col-span-2 empty:hidden">
+						<MailFeedback id="land-feedback" title={mailFb.land.title} lines={mailFb.land.lines} mail={mailFb.land.mail} tooLong={mailFb.land.tooLong} to={MAIL_TO} tr={tFn} />
 					</div>
 					<div class="md:col-span-2 flex flex-col sm:flex-row items-center justify-between gap-3">
 						<p class="text-xs text-emerald-900 max-w-md font-medium">

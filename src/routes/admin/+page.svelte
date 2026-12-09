@@ -66,6 +66,7 @@
 		type HearingRequest
 	} from '$lib/services/hearings-service';
 	import { getCurrentUser, isChachmeiAdmin, isSuperAdmin, isLimitedChachmeiAdmin, strapiLogout, saveErrorMessageHe, type StrapiUser } from '$lib/strapi';
+	import { clipText, fitLongUrl, STRING_MAX } from '$lib/fieldLimits';
 	import { listAdmins, listCommunityUsers, listOtherUsers, setAdminRole, type AdminUser, type RegisteredUser } from '$lib/services/admin-users-service';
 	import type { CharterEntry } from '$lib/data/charter';
 	import type { Hearing, Ruling, HearingStatus } from '$lib/data/hearings';
@@ -909,27 +910,30 @@
 			return;
 		}
 		const dayanim = [hearingDayan1, hearingDayan2, hearingDayan3].map(s => s.trim()).filter(Boolean);
+		// עמודת string בסטראפי מוגבלת ל-255: קישור ארוך מותאם (ולא מפיל את השמירה ב-500)
+		const zoom = fitLongUrl(hearingZoom, STRING_MAX, 'קישור הזום');
 		try {
 			const wasEditing = Boolean(hearingEditingId);
 			if (hearingEditingId) {
 				await updateHearing(hearingEditingId, {
 					caseName: hearingCaseName.trim(), dayanim,
-					zoomLink: hearingZoom.trim(), date: hearingDate,
+					zoomLink: zoom.value, date: hearingDate,
 					time: hearingTime.trim(), status: hearingStatus
 				});
 			} else {
 				await createHearing({
 					caseName: hearingCaseName.trim(), dayanim,
-					zoomLink: hearingZoom.trim(), date: hearingDate,
+					zoomLink: zoom.value, date: hearingDate,
 					time: hearingTime.trim(), status: hearingStatus
 				});
 			}
 			clearHearingForm();
-			hearingNotice = wasEditing ? '✅ הדיון עודכן' : '✅ הדיון נוסף';
+			hearingNotice = (wasEditing ? '✅ הדיון עודכן' : '✅ הדיון נוסף') + (zoom.notice ? ` — שימו לב: ${zoom.notice}` : '');
 			await loadAdminContent();
-			setTimeout(() => (hearingNotice = ''), 4000);
+			setTimeout(() => (hearingNotice = ''), zoom.notice ? 10000 : 4000);
 		} catch (e: any) {
-			hearingNotice = '⚠️ שגיאה: ' + (e?.message ?? e);
+			// הטופס נשאר מלא — מסבירים למה נכשל
+			hearingNotice = '⚠️ השמירה נכשלה — ' + saveErrorMessageHe(e);
 		}
 	}
 
@@ -973,8 +977,9 @@
 			return;
 		}
 		const dayanim = [rulingDayan1, rulingDayan2, rulingDayan3].map(s => s.trim()).filter(Boolean);
+		const caseRefClipped = rulingCaseRef.trim().length > STRING_MAX;
 		const payload = {
-			caseRef: rulingCaseRef.trim() || undefined,
+			caseRef: clipText(rulingCaseRef, STRING_MAX) || undefined,
 			caseName: rulingCaseName.trim(),
 			dayanim,
 			date: rulingDate,
@@ -987,11 +992,14 @@
 			if (rulingEditingId) await updateRuling(rulingEditingId, payload);
 			else await createRuling(payload);
 			clearRulingForm();
-			rulingNotice = wasEditing ? '✅ פסק הדין עודכן' : '✅ פסק הדין פורסם';
+			rulingNotice =
+				(wasEditing ? '✅ פסק הדין עודכן' : '✅ פסק הדין פורסם') +
+				(caseRefClipped ? ` — שימו לב: מזהה התיק היה ארוך מדי ונחתך ל-${STRING_MAX} תווים` : '');
 			await loadAdminContent();
-			setTimeout(() => (rulingNotice = ''), 4000);
+			setTimeout(() => (rulingNotice = ''), caseRefClipped ? 10000 : 4000);
 		} catch (e: any) {
-			rulingNotice = '⚠️ שגיאה: ' + (e?.message ?? e);
+			// הטופס נשאר מלא — מסבירים למה נכשל
+			rulingNotice = '⚠️ השמירה נכשלה — ' + saveErrorMessageHe(e);
 		}
 	}
 
@@ -1302,6 +1310,8 @@
 			vidNotice = '⚠️ הקישור לסרטון אינו קישור יוטיוב תקין — העתיקו את הקישור מכפתור "שיתוף" ביוטיוב';
 			return;
 		}
+		// עמודת string בסטראפי מוגבלת ל-255: קישור מקור ארוך מותאם (ולא מפיל את הפרסום ב-500)
+		const source = fitLongUrl(vidSourceUrl, STRING_MAX, 'קישור המקור');
 		const newItem: ActivityItem = {
 			slug: slugify(vidTitle) + '-' + Math.floor(Math.random() * 1000),
 			kind: vidKind,
@@ -1312,7 +1322,7 @@
 			...(vidBody.trim() ? { body: toLoc(vidBody.trim()) } : {}),
 			...(embeddedVideo ? { videoUrl: embeddedVideo } : {}),
 			...(vidImageUrl.trim() ? { imageUrl: vidImageUrl.trim() } : {}),
-			...(vidSourceUrl.trim() ? { sourceUrl: vidSourceUrl.trim() } : {})
+			...(source.value ? { sourceUrl: source.value } : {})
 		};
 		try {
 			await addActivity(newItem);
@@ -1329,9 +1339,9 @@
 		vidUrl = '';
 		vidImageUrl = '';
 		vidSourceUrl = '';
-		vidNotice = `✅ ה${vidKind} פורסם ומופיע באתר`;
+		vidNotice = `✅ ה${vidKind} פורסם ומופיע באתר` + (source.notice ? ` — שימו לב: ${source.notice}` : '');
 		await loadAdminContent();
-		setTimeout(() => (vidNotice = ''), 4000);
+		setTimeout(() => (vidNotice = ''), source.notice ? 10000 : 4000);
 	}
 
 	async function doDeleteActivity(documentId: string) {
@@ -1351,11 +1361,13 @@
 			newsNotice = '⚠️ חובה למלא כותרת';
 			return;
 		}
+		// עמודת string בסטראפי מוגבלת ל-255: קישור מקור ארוך מותאם (ולא מפיל את ההוספה ב-500)
+		const source = fitLongUrl(newsSourceUrl, STRING_MAX, 'קישור המקור');
 		try {
 			await addNewsItem({
 				line1: newsTitle.trim(),
 				line2: newsSummary.trim() || undefined,
-				sourceUrl: newsSourceUrl.trim() || undefined
+				sourceUrl: source.value || undefined
 			});
 		} catch (err) {
 			// הטופס נשאר מלא — לא מאבדים את מה שהוקלד
@@ -1365,9 +1377,9 @@
 		newsTitle = '';
 		newsSummary = '';
 		newsSourceUrl = '';
-		newsNotice = '✅ החדשה נוספה ותופיע בטיקר';
+		newsNotice = '✅ החדשה נוספה ותופיע בטיקר' + (source.notice ? ` — שימו לב: ${source.notice}` : '');
 		await loadAdminContent();
-		setTimeout(() => (newsNotice = ''), 5000);
+		setTimeout(() => (newsNotice = ''), source.notice ? 10000 : 5000);
 	}
 
 	async function doDeleteNews(id: string) {

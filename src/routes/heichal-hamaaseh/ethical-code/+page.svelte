@@ -4,7 +4,9 @@
 	import FancyHeading from '$lib/components/FancyHeading.svelte';
 	import PageTextEditor from '$lib/components/PageTextEditor.svelte';
 	import { addSignatory } from '$lib/services/charter-service';
-	import { getCurrentUser } from '$lib/strapi';
+	import { getCurrentUser, isNetworkError, StrapiError } from '$lib/strapi';
+	import FormFeedback from '$lib/components/FormFeedback.svelte';
+	import { flashEl, showFeedback } from '$lib/formFeedback';
 	import { t, locale } from 'svelte-i18n';
 	import { get } from 'svelte/store';
 	import { fade, scale } from 'svelte/transition';
@@ -69,12 +71,25 @@
 		}
 	});
 
+	/** למה השמירה נכשלה — לפי הסיבה בפועל, ולא תמיד "שגיאה בשמירה" */
+	function saveFailedMessage(e: unknown): string {
+		if (isNetworkError(e)) return tFn('ff_net');
+		if (e instanceof StrapiError && e.status >= 500) return tFn('ff_server');
+		const base = tFn('charter_join_save_failed') || 'שגיאה בשמירה. אנא נסו שוב.';
+		return e instanceof StrapiError && e.serverMessage ? `${base} (${e.serverMessage})` : base;
+	}
+
 	async function onConsentChange() {
 		if (!accepted || submitting) return;
 		notice = '';
 		if (!name.trim()) {
-			notice = '⚠️ ' + tFn('charter_join_validation_name_required');
+			// הסימון הוא הכפתור: מסבירים ליד תיבת האישור, ומובילים את העין לשדה שחסר
+			notice = tFn('charter_join_validation_name_required');
 			accepted = false;
+			await showFeedback('join-feedback');
+			const nameEl = document.getElementById('join-name');
+			nameEl?.focus({ preventScroll: true });
+			flashEl(nameEl);
 			return;
 		}
 		submitting = true;
@@ -91,9 +106,11 @@
 				acceptedTerms: true
 			});
 		} catch (e) {
-			notice = '⚠️ ' + (tFn('charter_join_save_failed') || 'שגיאה בשמירה. אנא נסו שוב.');
+			// מה שהוקלד נשאר בטופס; התיבה מתבטלת כדי שאפשר יהיה לסמן שוב
+			notice = saveFailedMessage(e);
 			submitting = false;
 			accepted = false;
+			await showFeedback('join-feedback');
 			return;
 		}
 		setTimeout(() => { showCelebration = true; }, 700);
@@ -270,6 +287,7 @@
 						type="text"
 						bind:value={name}
 						required
+						maxlength="120"
 						placeholder={tFn('charter_join_placeholder_name')}
 						class="w-full px-3 py-2 rounded-lg bg-black/30 border border-white/15 text-white focus:border-blue-400 focus:outline-none"
 					/>
@@ -280,6 +298,7 @@
 						id="join-business-name"
 						type="text"
 						bind:value={businessName}
+						maxlength="120"
 						placeholder={tFn('charter_join_placeholder_business_name')}
 						class="w-full px-3 py-2 rounded-lg bg-black/30 border border-white/15 text-white focus:border-blue-400 focus:outline-none"
 					/>
@@ -290,6 +309,7 @@
 						id="join-role"
 						type="text"
 						bind:value={role}
+						maxlength="120"
 						placeholder={tFn('charter_join_placeholder_role')}
 						class="w-full px-3 py-2 rounded-lg bg-black/30 border border-white/15 text-white focus:border-blue-400 focus:outline-none"
 					/>
@@ -300,6 +320,7 @@
 						id="join-city"
 						type="text"
 						bind:value={city}
+						maxlength="80"
 						placeholder={tFn('charter_join_placeholder_city')}
 						class="w-full px-3 py-2 rounded-lg bg-black/30 border border-white/15 text-white focus:border-blue-400 focus:outline-none"
 					/>
@@ -311,6 +332,9 @@
 						type="tel"
 						bind:value={phone}
 						dir="ltr"
+						inputmode="tel"
+						autocomplete="tel"
+						maxlength="40"
 						placeholder="050-0000000"
 						class="w-full px-3 py-2 rounded-lg bg-black/30 border border-white/15 text-white focus:border-blue-400 focus:outline-none text-right"
 					/>
@@ -346,6 +370,7 @@
 						type="email"
 						bind:value={email}
 						dir="ltr"
+						maxlength="200"
 						placeholder="name@example.com"
 						class="w-full px-3 py-2 rounded-lg bg-black/30 border border-white/15 text-white focus:border-blue-400 focus:outline-none text-right"
 					/>
@@ -386,10 +411,8 @@
 				</div>
 			{/if}
 
-			{#if notice && !showCelebration}
-				<p class="text-sm font-bold text-yellow-700">
-					{notice}
-				</p>
+			{#if !showCelebration}
+				<FormFeedback id="join-feedback" kind="info" message={notice} />
 			{/if}
 		</form>
 	</section>

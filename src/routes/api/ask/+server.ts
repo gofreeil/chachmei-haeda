@@ -3,8 +3,7 @@ import type { RequestHandler } from './$types';
 import { strapiPost } from '$lib/server/strapiClient';
 import { ADMIN_ROLES } from '$lib/server/adsAdmin';
 import { resolveAdminUserIds } from '$lib/server/adsNotify';
-
-const clip = (v: unknown, max: number) => String(v ?? '').trim().slice(0, max);
+import { clipText as clip, normalizePhone } from '$lib/fieldLimits';
 
 // הגנה מספאם — כל שאלה שולחת SMS לאדמינים, לכן מגבילים לפי כתובת
 const WINDOW_MS = 10 * 60 * 1000;
@@ -65,11 +64,13 @@ export const POST: RequestHandler = async ({ request, url, setHeaders, getClient
     const input = {
         askerName: clip(raw.askerName, 120),
         askerEmail: clip(raw.askerEmail, 200),
-        askerPhone: clip(raw.askerPhone, 40),
+        askerPhone: normalizePhone(raw.askerPhone, 40),
         topic: clip(raw.topic, 120),
         question: clip(raw.question, 5000),
     };
-    if (!input.askerName || !input.question) throw error(400, 'חסרים פרטים בשאלה');
+    // אומרים מה חסר — לא "חסרים פרטים" סתם
+    if (!input.askerName) throw error(400, 'חסר שם — כתבו איך לפנות אליכם');
+    if (!input.question) throw error(400, 'חסרה השאלה עצמה');
 
     try {
         await strapiPost('/api/ch-question-submissions', {
@@ -83,8 +84,9 @@ export const POST: RequestHandler = async ({ request, url, setHeaders, getClient
             },
         });
     } catch (err) {
+        // הסטטוס, תשובת המאגר וסיכום מה נשלח כבר נרשמו ב-strapiClient (בלי תוכן אישי)
         console.warn('[ask] save failed:', err instanceof Error ? err.message : err);
-        throw error(502, 'שמירת השאלה נכשלה');
+        throw error(502, 'שמירת השאלה נכשלה בגלל תקלה זמנית אצלנו. מה שכתבתם נשאר בטופס — נסו שוב בעוד רגע.');
     }
 
     await notifyAdminsNewQuestion(input, `${url.origin}/admin`);

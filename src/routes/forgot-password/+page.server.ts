@@ -1,6 +1,7 @@
 import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { requestPasswordReset, RecoveryError } from '$lib/server/recovery';
+import { extractEmail } from '$lib/fieldLimits';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
@@ -17,7 +18,9 @@ const reply = (sent: boolean, email: string, error = '') => ({ sent, email, erro
 export const actions: Actions = {
 	send: async ({ request, url, fetch }) => {
 		const form = await request.formData();
-		const email = String(form.get('email') || '').trim();
+		// מי שהדביק משפט עם האימייל בתוכו (או שה-JS לא רץ) — מחלצים את הכתובת ולא חוסמים
+		const raw = String(form.get('email') || '');
+		const email = extractEmail(raw) || raw.trim().slice(0, 254);
 		if (!EMAIL_RE.test(email)) {
 			return fail(400, reply(false, email, 'כתובת האימייל לא נראית תקינה. בדקו שהקלדתם אותה נכון.'));
 		}

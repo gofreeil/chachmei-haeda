@@ -4,9 +4,11 @@
 	import FancyHeading from './FancyHeading.svelte';
 	import CaseBoard from './CaseBoard.svelte';
 	import HebrewDateInput from './HebrewDateInput.svelte';
+	import FormFeedback from './FormFeedback.svelte';
 	import { formatDual, toISO } from '$lib/hebrewDate';
 	import { openCase, type CaseView } from '$lib/services/hearings-service';
-	import { getCurrentUser, type StrapiUser } from '$lib/strapi';
+	import { getCurrentUser, isNetworkError, StrapiError, type StrapiUser } from '$lib/strapi';
+	import { flashEl, showFeedback } from '$lib/formFeedback';
 	import { t, locale } from 'svelte-i18n';
 	import { get } from 'svelte/store';
 
@@ -59,6 +61,12 @@
 	const saved = $derived(!!caseView);
 	let submitting = $state(false);
 	let submitError = $state('');
+	// משוב ליד הכפתור: מה חסר בטיוטה / בשלב החתימה. הכפתורים תמיד פעילים — כפתור כבוי
+	// נראה כמו "לחצתי ולא קרה כלום", ושדות במגירה סגורה לא נראים בכלל.
+	let fbTitle = $state('');
+	let fbLines = $state<string[]>([]);
+	let signLines = $state<string[]>([]);
+	let signMsg = $state('');
 	let draftLoaded = $state(false);
 	let draftRestoredNotice = $state(false);
 
@@ -130,19 +138,46 @@
 		openDrawer = openDrawer === key ? null : key;
 	}
 
-	function readyToSubmit(): boolean {
-		return !!(
-			nickname.trim() &&
-			plaintiffName.trim() &&
-			defendantName.trim() &&
-			subject.trim() &&
-			proposedDate
-		);
+	/** שם שדה להודעה: בלי כוכבית/נקודותיים שבסוף התווית */
+	const plain = (s: string) => s.replace(/[\s*:：]+$/g, '').trim();
+
+	type Missing = { label: string; drawer: Exclude<DrawerKey, null>; id: string; past?: boolean };
+
+	/** מה חסר בטיוטה, לפי סדר המגירות */
+	function missingFields(): Missing[] {
+		const m: Missing[] = [];
+		if (!nickname.trim()) m.push({ label: plain(tFn('req_hearing_drawer_nickname_title')), drawer: 'nickname', id: 'hr-nickname' });
+		if (!plaintiffName.trim()) m.push({ label: plain(tFn('req_hearing_plaintiff_name_label')), drawer: 'parties', id: 'hr-plaintiff-name' });
+		if (!defendantName.trim()) m.push({ label: plain(tFn('req_hearing_defendant_name_label')), drawer: 'parties', id: 'hr-defendant-name' });
+		if (!subject.trim()) m.push({ label: plain(tFn('req_hearing_subject_label')), drawer: 'parties', id: 'hr-subject' });
+		if (!proposedDate) m.push({ label: plain(tFn('req_hearing_agreed_date_label')), drawer: 'date', id: 'hr-date' });
+		else if (proposedDate < todayISO) m.push({ label: tFn('req_hearing_date_past'), drawer: 'date', id: 'hr-date', past: true });
+		return m;
 	}
 
-	function onSubmitDraft(e: Event) {
+	/** פותח את המגירה של השדה הראשון שחסר, גולל למשוב שליד הכפתור, ומתמקד בשדה */
+	async function pointTo(first: Missing) {
+		openDrawer = first.drawer;
+		await showFeedback('hr-feedback'); // ממתין ל-DOM — המגירה כבר פתוחה
+		const el = document.getElementById(first.id);
+		const target = el?.matches('input, select, textarea, button')
+			? el
+			: el?.querySelector<HTMLElement>('button, input:not([type="hidden"]), select');
+		target?.focus({ preventScroll: true });
+		flashEl(el);
+	}
+
+	async function onSubmitDraft(e: Event) {
 		e.preventDefault();
-		if (!readyToSubmit()) return;
+		if (submitting) return;
+		submitError = '';
+		const missing = missingFields();
+		fbLines = missing.map((x) => x.label);
+		fbTitle = missing.some((x) => x.past) ? tFn('ff_fix') : tFn('ff_missing');
+		if (missing.length) {
+			await pointTo(missing[0]);
+			return;
+		}
 		if (!isRegistered) {
 			goLogin();
 			return;
@@ -158,8 +193,28 @@
 		}
 	}
 
-	function signAndFinalize() {
-		if (!signerName.trim() || !signerPhone.trim() || !regUECC || !regArbitration) return;
+	async function signAndFinalize() {
+		if (submitting) return;
+		// מסבירים מה חסר ליד הכפתור (במקום כפתור כבוי): שדות חסרים ברשימה, אישורים מהבהבים
+		signLines = [];
+		signMsg = '';
+		if (!signerName.trim()) signLines.push(plain(tFn('req_hearing_full_name_label')));
+		if (!signerPhone.trim()) signLines.push(plain(tFn('req_hearing_phone_label')));
+		const consentRows = [
+			[regUECC, 'hr-uecc-row'],
+			[regArbitration, 'hr-arbitration-row']
+		] as const;
+		const unchecked = consentRows.filter(([ok]) => !ok).map(([, id]) => document.getElementById(id));
+		if (unchecked.length) signMsg = tFn('ff_consent_hint');
+		if (signLines.length || signMsg) {
+			await showFeedback('hr-sign-feedback');
+			if (signLines.length) {
+				const firstId = !signerName.trim() ? 'hr-sign-name' : 'hr-sign-phone';
+				document.getElementById(firstId)?.focus({ preventScroll: true });
+			}
+			unchecked.forEach((row) => flashEl(row));
+			return;
+		}
 		try {
 			localStorage.setItem(
 				'chachmei-user',
@@ -218,12 +273,20 @@
 			caseView = view;
 			scrollToTop();
 		} catch (e) {
+			// מה שהוקלד נשאר (הטיוטה גם שמורה ב-localStorage); מסבירים למה נכשל, ליד הכפתור
 			if ((e as { status?: number })?.status === 401) {
 				authUser = null;
 				submitError = tFn('req_hearing_login_required');
+			} else if (isNetworkError(e)) {
+				submitError = tFn('ff_net');
+			} else if (e instanceof StrapiError && e.status >= 500) {
+				submitError = tFn('ff_server');
+			} else if (e instanceof StrapiError && e.serverMessage) {
+				submitError = e.serverMessage; // השרת מסביר מה חסר/לא תקין (בעברית)
 			} else {
 				submitError = tFn('req_hearing_submit_error');
 			}
+			await showFeedback('hr-feedback');
 		} finally {
 			submitting = false;
 		}
@@ -317,18 +380,23 @@
 				<label class="block">
 					<span class="text-sm font-bold text-gray-700">{tFn('req_hearing_full_name_label')}</span>
 					<input
+						id="hr-sign-name"
 						type="text"
 						bind:value={signerName}
 						required
+						maxlength="120"
 						class="mt-1 w-full rounded-lg bg-white/60 border border-amber-400/40 px-4 py-3 text-gray-900 focus:border-amber-500 focus:outline-none"
 					/>
 				</label>
 				<label class="block">
 					<span class="text-sm font-bold text-gray-700">{tFn('req_hearing_phone_label')}</span>
 					<input
+						id="hr-sign-phone"
 						type="tel"
+						inputmode="tel"
 						bind:value={signerPhone}
 						required
+						maxlength="30"
 						class="mt-1 w-full rounded-lg bg-white/60 border border-amber-400/40 px-4 py-3 text-gray-900 focus:border-amber-500 focus:outline-none"
 					/>
 				</label>
@@ -338,12 +406,13 @@
 				<input
 					type="email"
 					bind:value={signerEmail}
+					maxlength="200"
 					class="mt-1 w-full rounded-lg bg-white/60 border border-amber-400/40 px-4 py-3 text-gray-900 focus:border-amber-500 focus:outline-none"
 				/>
 			</label>
 
 			<div class="rounded-xl border border-yellow-500/30 bg-yellow-500/10 p-4 mt-5 space-y-3">
-				<label class="flex items-start gap-3 cursor-pointer">
+				<label id="hr-uecc-row" class="flex items-start gap-3 cursor-pointer">
 					<input type="checkbox" bind:checked={regUECC} class="mt-1" />
 					<span class="text-gray-800 text-sm">
 						{tFn('req_hearing_uecc_consent_prefix')}
@@ -351,7 +420,7 @@
 						{tFn('req_hearing_uecc_consent_suffix')}
 					</span>
 				</label>
-				<label class="flex items-start gap-3 cursor-pointer">
+				<label id="hr-arbitration-row" class="flex items-start gap-3 cursor-pointer">
 					<input type="checkbox" bind:checked={regArbitration} class="mt-1" />
 					<span class="text-gray-800 text-sm">
 						{tFn('req_hearing_arbitration_consent')}
@@ -359,17 +428,17 @@
 				</label>
 			</div>
 
+			<div class="mt-5">
+				<FormFeedback id="hr-sign-feedback" title={signLines.length ? tFn('ff_missing') : ''} lines={signLines} message={signMsg} />
+			</div>
 			<button
 				type="button"
 				onclick={signAndFinalize}
-				disabled={submitting || !signerName.trim() || !signerPhone.trim() || !regUECC || !regArbitration}
-				class="mt-6 w-full py-3 rounded-xl bg-gradient-to-r from-yellow-500 to-amber-500 text-gray-900 font-black text-lg disabled:opacity-40 disabled:cursor-not-allowed hover:scale-[1.01] transition-transform"
+				disabled={submitting}
+				class="mt-4 w-full py-3 rounded-xl bg-gradient-to-r from-yellow-500 to-amber-500 text-gray-900 font-black text-lg disabled:opacity-40 disabled:cursor-not-allowed hover:scale-[1.01] transition-transform"
 			>
 				{submitting ? tFn('req_hearing_submitting') : tFn('req_hearing_sign_and_lock_btn')}
 			</button>
-			{#if submitError}
-				<p class="mt-3 text-sm text-red-700 text-center">{submitError}</p>
-			{/if}
 		</div>
 	{:else}
 		<!-- ───────────── המגירות (Accordion) ───────────── -->
@@ -413,7 +482,8 @@
 			</div>
 		{/if}
 
-		<form onsubmit={onSubmitDraft} class="space-y-3">
+		<!-- novalidate: הבדיקה והמשוב הם שלנו (missingFields + FormFeedback) — בועת הדפדפן לא מוצגת בדפדפן-פנים -->
+		<form onsubmit={onSubmitDraft} novalidate class="space-y-3">
 			<!-- מגירה 1: שם כינוי לדיון -->
 			<div class="rounded-xl border border-blue-500/20 bg-white/60 overflow-hidden">
 				<button
@@ -432,8 +502,10 @@
 				{#if openDrawer === 'nickname'}
 					<div class="p-4 pt-0 border-t border-amber-400/40">
 						<input
+							id="hr-nickname"
 							type="text"
 							bind:value={nickname}
+							maxlength="120"
 							placeholder={tFn('req_hearing_nickname_placeholder')}
 							class="w-full rounded-lg bg-white/60 border border-amber-400/40 px-4 py-3 text-gray-900 focus:border-blue-600 focus:outline-none"
 						/>
@@ -463,9 +535,11 @@
 							<label class="block">
 								<span class="text-sm font-bold text-gray-700">{tFn('req_hearing_plaintiff_name_label')}</span>
 								<input
+									id="hr-plaintiff-name"
 									type="text"
 									bind:value={plaintiffName}
 									required
+									maxlength="120"
 									class="mt-1 w-full rounded-lg bg-white/60 border border-amber-400/40 px-4 py-3 text-gray-900 focus:border-blue-600 focus:outline-none"
 								/>
 							</label>
@@ -473,7 +547,9 @@
 								<span class="text-sm font-bold text-gray-700">{tFn('req_hearing_plaintiff_phone_label')}</span>
 								<input
 									type="tel"
+									inputmode="tel"
 									bind:value={plaintiffPhone}
+									maxlength="30"
 									class="mt-1 w-full rounded-lg bg-white/60 border border-amber-400/40 px-4 py-3 text-gray-900 focus:border-blue-600 focus:outline-none"
 								/>
 							</label>
@@ -482,9 +558,11 @@
 							<label class="block">
 								<span class="text-sm font-bold text-gray-700">{tFn('req_hearing_defendant_name_label')}</span>
 								<input
+									id="hr-defendant-name"
 									type="text"
 									bind:value={defendantName}
 									required
+									maxlength="120"
 									class="mt-1 w-full rounded-lg bg-white/60 border border-amber-400/40 px-4 py-3 text-gray-900 focus:border-blue-600 focus:outline-none"
 								/>
 							</label>
@@ -492,7 +570,9 @@
 								<span class="text-sm font-bold text-gray-700">{tFn('req_hearing_defendant_phone_label')}</span>
 								<input
 									type="tel"
+									inputmode="tel"
 									bind:value={defendantPhone}
+									maxlength="30"
 									class="mt-1 w-full rounded-lg bg-white/60 border border-amber-400/40 px-4 py-3 text-gray-900 focus:border-blue-600 focus:outline-none"
 								/>
 							</label>
@@ -500,9 +580,11 @@
 						<label class="block">
 							<span class="text-sm font-bold text-gray-700">{tFn('req_hearing_subject_label')}</span>
 							<input
+								id="hr-subject"
 								type="text"
 								bind:value={subject}
 								required
+								maxlength="300"
 								placeholder={tFn('req_hearing_subject_placeholder')}
 								class="mt-1 w-full rounded-lg bg-white/60 border border-amber-400/40 px-4 py-3 text-gray-900 focus:border-blue-600 focus:outline-none"
 							/>
@@ -511,6 +593,7 @@
 							<span class="text-sm font-bold text-gray-700">{tFn('req_hearing_details_label')}</span>
 							<textarea
 								bind:value={details}
+								maxlength="5000"
 								rows="5"
 								class="mt-1 w-full rounded-lg bg-white/60 border border-amber-400/40 px-4 py-3 text-gray-900 focus:border-blue-600 focus:outline-none resize-y"
 							></textarea>
@@ -541,7 +624,7 @@
 					<div class="p-4 pt-0 border-t border-amber-400/40">
 						<label class="block">
 							<span class="text-sm font-bold text-gray-700">{tFn('req_hearing_agreed_date_label')}</span>
-							<div class="mt-1">
+							<div class="mt-1" id="hr-date">
 								<HebrewDateInput
 									bind:value={proposedDate}
 									required
@@ -557,9 +640,10 @@
 				{/if}
 			</div>
 
+			<FormFeedback id="hr-feedback" title={fbLines.length ? fbTitle : ''} lines={fbLines} message={submitError} />
 			<button
 				type="submit"
-				disabled={submitting || !readyToSubmit()}
+				disabled={submitting}
 				class="w-full py-4 mt-2 rounded-xl bg-gradient-to-r from-blue-500 to-purple-500 text-gray-900 font-black text-lg disabled:opacity-40 disabled:cursor-not-allowed hover:scale-[1.01] transition-transform"
 			>
 				{#if submitting}
@@ -572,9 +656,6 @@
 					{tFn('req_hearing_continue_to_signature_btn')}
 				{/if}
 			</button>
-			{#if submitError}
-				<p class="text-sm text-red-700 text-center">{submitError}</p>
-			{/if}
 		</form>
 	{/if}
 </div>

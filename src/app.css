@@ -504,3 +504,26 @@ html:lang(de) :is(p, h1, h2, h3, h4, h5, h6, li, label, summary, figcaption, blo
 .welcome-dark .hover\:bg-white\/20:hover { background-color: rgba(255, 255, 255, 0.20) !important; }
 .welcome-dark .border-white\/10 { border-color: rgba(255, 255, 255, 0.10) !important; }
 .welcome-dark .border-white\/20 { border-color: rgba(255, 255, 255, 0.20) !important; }
+
+/* ═══ טפסים סלחניים — הבהוב כתום סביב שדה/אישור שחסר (formFeedback.ts: flashEl) ═══
+   outline ולא border, כדי שהפריסה לא תזוז. */
+@keyframes forgiving-blink {
+
+    0%,
+    100% {
+        outline-color: rgba(245, 158, 11, 0);
+        background-color: transparent;
+    }
+
+    50% {
+        outline-color: rgba(245, 158, 11, 0.95);
+        background-color: rgba(245, 158, 11, 0.22);
+    }
+}
+
+.forgiving-flash {
+    outline: 3px solid rgba(245, 158, 11, 0);
+    outline-offset: 3px;
+    border-radius: 0.75rem;
+    animation: forgiving-blink 0.8s ease-in-out 4;
+}

@@ -1,8 +1,10 @@
 <script lang="ts">
 	import PasswordInput from '$lib/components/PasswordInput.svelte';
+	import FormFeedback from '$lib/components/FormFeedback.svelte';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { strapiRegister, getCurrentUser, claimRegistrationOrigin, isNetworkError } from '$lib/strapi';
+	import { strapiRegister, getCurrentUser, claimRegistrationOrigin, isNetworkError, StrapiError } from '$lib/strapi';
+	import { formProblems, problemSummary, reportProblems, showFeedback } from '$lib/formFeedback';
 	import GoogleSignInButton from '$lib/components/GoogleSignInButton.svelte';
 	import { t, locale } from 'svelte-i18n';
 	import { get } from 'svelte/store';
@@ -16,7 +18,14 @@
 	let password = $state('');
 	let confirmPassword = $state('');
 	let submitting = $state(false);
-	let errorMsg = $state('');
+	// נרשמו בהצלחה והדף בדרך החוצה — הכפתור נשאר נעול כדי שלא יישלח פעמיים
+	let done = $state(false);
+	// המשוב ליד הכפתור: כותרת + שדות עם בעיה (הבדיקה שלנו), או הודעה (שרת/רשת/סיסמה)
+	let fbTitle = $state('');
+	let fbLines = $state<string[]>([]);
+	let fbMsg = $state('');
+	// האימייל/שם המשתמש כבר רשומים — מציגים פעולות (התחברות / שכחתי סיסמה)
+	let taken = $state(false);
 	// יעד החזרה (הבקשה שבגללה נשלחו להירשם) — כמו בדף ההתחברות
 	let returnTo = $state('');
 
@@ -29,18 +38,34 @@
 		if (user) goto(returnTo || '/profile');
 	});
 
+	function clearFeedback() {
+		fbTitle = '';
+		fbLines = [];
+		fbMsg = '';
+		taken = false;
+	}
+
+	/** הודעה בודדת ליד הכפתור: גוללים אליה, ואם צריך מתמקדים בשדה */
+	async function say(msg: string, focusId?: string) {
+		fbMsg = msg;
+		await showFeedback('su-feedback');
+		if (focusId) document.getElementById(focusId)?.focus({ preventScroll: true });
+	}
+
 	async function handleSubmit(e: Event) {
 		e.preventDefault();
-		if (submitting) return;
-		errorMsg = '';
-		if (password.length < 6) {
-			errorMsg = tFn('auth_err_password_short');
+		if (submitting || done) return;
+		clearFeedback();
+		// הבדיקה שלנו במקום בועת הדפדפן — בדפדפן-פנים של וואטסאפ/טלגרם הבועה לא מוצגת
+		// והלחיצה נראית כאילו לא עשתה כלום. (קוראים לפני ה-await הראשון: currentTarget נעלם אחריו)
+		const problems = formProblems(e.currentTarget as HTMLFormElement);
+		if (problems.length) {
+			({ title: fbTitle, lines: fbLines } = problemSummary(problems, tFn));
+			await reportProblems(problems, 'su-feedback');
 			return;
 		}
-		if (password !== confirmPassword) {
-			errorMsg = tFn('auth_err_password_mismatch');
-			return;
-		}
+		if (password.length < 6) return say(tFn('auth_err_password_short'), 'su-password');
+		if (password !== confirmPassword) return say(tFn('auth_err_password_mismatch'), 'su-confirm');
 		submitting = true;
 		try {
 			await strapiRegister({
@@ -49,6 +74,7 @@
 				password
 			});
 			await claimRegistrationOrigin();
+			done = true;
 			if (returnTo) {
 				// הגיעו מבקשה: ניווט מלא עם welcome=new — מסך הפתיחה מציג
 				// "השלמת את ההרשמה, כעת תועבר לבקשתך הראשונה" (ראו $lib/authIntent)
@@ -58,20 +84,35 @@
 			} else {
 				goto('/profile');
 			}
-		} catch (e: any) {
-			const msg = e?.message ?? tFn('auth_err_register_failed');
-			if (isNetworkError(e)) {
-				errorMsg = tFn('auth_err_network');
-			} else if (msg.toLowerCase().includes('email') && msg.toLowerCase().includes('taken')) {
-				errorMsg = tFn('auth_err_email_taken');
-			} else if (msg.toLowerCase().includes('username') && msg.toLowerCase().includes('taken')) {
-				errorMsg = tFn('auth_err_username_taken');
+		} catch (err: any) {
+			// מה שהוקלד נשאר בשדות (הם state של הדף) — מראים מה קרה ומה לעשות
+			const msg = String(err?.message ?? '');
+			const low = msg.toLowerCase();
+			const status = err instanceof StrapiError ? err.status : 0;
+			if (isNetworkError(err)) {
+				await say(tFn('auth_err_network'));
+			} else if (status === 429) {
+				await say(tFn('auth_err_rate'));
+			} else if (status >= 500) {
+				await say(tFn('ff_server'));
+			} else if (low.includes('taken') || low.includes('already')) {
+				// Strapi עונה "Email or Username are already taken" לשניהם ביחד — לא ניחוש
+				// "האימייל" לבד; נותנים פעולות: להתחבר, או לשחזר סיסמה
+				taken = true;
+				await say(tFn('auth_err_exists'));
 			} else {
-				errorMsg = msg;
+				await say(msg ? `${tFn('auth_err_register_failed')}: ${msg}` : tFn('auth_err_register_failed'));
 			}
+		} finally {
+			// לעולם לא נתקע על "נרשם..." (אחרי הצלחה `done` ממשיך לנעול עד הניווט)
 			submitting = false;
 		}
 	}
+
+	const loginHref = $derived(
+		`/login?email=${encodeURIComponent(email.trim())}${returnTo ? `&returnTo=${encodeURIComponent(returnTo)}` : ''}`
+	);
+	const forgotHref = $derived(`/forgot-password?email=${encodeURIComponent(email.trim())}`);
 </script>
 
 <svelte:head>
@@ -101,7 +142,8 @@
 			</div>
 		</div>
 
-		<form onsubmit={handleSubmit} class="space-y-4">
+		<!-- novalidate: הבדיקה והמשוב הם שלנו (formProblems + FormFeedback), לא בועת הדפדפן -->
+		<form onsubmit={handleSubmit} novalidate class="space-y-4">
 			<div>
 				<label class="block text-sm font-bold text-blue-200 mb-1.5" for="su-username">{tFn('username_label')}</label>
 				<input
@@ -110,6 +152,7 @@
 					bind:value={username}
 					required
 					minlength="3"
+					maxlength="60"
 					autocomplete="username"
 					placeholder={tFn('auth_username_placeholder')}
 					class="w-full px-3 py-2.5 rounded-lg bg-black/40 border border-white/15 text-white placeholder-gray-500 focus:border-blue-400 focus:outline-none focus:ring-1 focus:ring-blue-400"
@@ -124,6 +167,7 @@
 					type="email"
 					bind:value={email}
 					required
+					maxlength="254"
 					autocomplete="email"
 					placeholder="you@example.com"
 					class="w-full px-3 py-2.5 rounded-lg bg-black/40 border border-white/15 text-white placeholder-gray-500 focus:border-blue-400 focus:outline-none focus:ring-1 focus:ring-blue-400"
@@ -156,16 +200,19 @@
 				/>
 			</div>
 
-			{#if errorMsg}
-				<p class="text-red-300 text-sm font-bold">{errorMsg}</p>
-			{/if}
+			<FormFeedback id="su-feedback" title={fbTitle} lines={fbLines} message={fbMsg}>
+				{#if taken}
+					<a href={loginHref}>{tFn('auth_act_login_email')}</a>
+					<a href={forgotHref}>{tFn('auth_act_forgot')}</a>
+				{/if}
+			</FormFeedback>
 
 			<button
 				type="submit"
-				disabled={submitting}
+				disabled={submitting || done}
 				class="w-full py-3 rounded-xl bg-gradient-to-r from-blue-500 to-purple-500 text-white font-black text-lg hover:opacity-90 transition-opacity disabled:opacity-60 disabled:cursor-not-allowed"
 			>
-				{submitting ? tFn('registering') : tFn('register_btn')}
+				{submitting || done ? tFn('registering') : tFn('register_btn')}
 			</button>
 		</form>
 

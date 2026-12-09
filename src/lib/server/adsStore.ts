@@ -26,6 +26,7 @@ import { parseAdImageFit, type AdImageFit } from '../adImageFit.js';
 import { parseAdStyle, type AdStyle } from '../adStyle.js';
 import { AD_SLOT_COUNT } from '../rightAdsData.js';
 import { imageStamp, decodeDataImage } from './inlineImage.js';
+import { clipText } from '../fieldLimits.js';
 
 const ENDPOINT = '/api/submitted-ads';
 
@@ -617,17 +618,19 @@ export async function submitAd(payload: {
     const res = await strapiPost<{ data: StrapiAd }>(ENDPOINT, {
         data: {
             ad_status: 'pending',
-            title: payload.title,
+            // title/cta/gradient/submitted_by_* הן עמודות string (255): ערך ארוך מפיל את
+            // כל השליחה ב-500 של המאגר — חותכים ושומרים (הבילדר ממילא מגביל ל-40-90)
+            title: clipText(payload.title),
             subtitle: payload.subtitle ?? '',
             hover_text: payload.hoverText ?? '',
-            cta: payload.cta ?? '',
-            gradient: payload.gradient ?? '',
+            cta: clipText(payload.cta ?? ''),
+            gradient: clipText(payload.gradient ?? ''),
             logo,
             main_image: mainImage,
             landing,
-            submitted_by_id: payload.submittedBy?.id ?? null,
-            submitted_by_email: payload.submittedBy?.email ?? null,
-            submitted_by_name: payload.submittedBy?.name ?? null,
+            submitted_by_id: payload.submittedBy?.id ? clipText(payload.submittedBy.id) : null,
+            submitted_by_email: payload.submittedBy?.email ? clipText(payload.submittedBy.email) : null,
+            submitted_by_name: payload.submittedBy?.name ? clipText(payload.submittedBy.name) : null,
             submitted_at: new Date().toISOString(),
         },
     });
@@ -909,11 +912,11 @@ export async function updateAdContent(
     mergedLanding._imgV = stampOf(logo, mainImage, mergedLanding as Record<string, any>);
     await strapiPut(`${ENDPOINT}/${encodeURIComponent(id)}`, {
         data: {
-            title: patch.title,
+            title: clipText(patch.title),
             subtitle: patch.subtitle ?? '',
             hover_text: patch.hoverText ?? '',
-            cta: patch.cta ?? '',
-            gradient: patch.gradient ?? row.gradient ?? '',
+            cta: clipText(patch.cta ?? ''),
+            gradient: clipText(patch.gradient ?? row.gradient ?? ''),
             logo,
             main_image: mainImage,
             landing: mergedLanding,

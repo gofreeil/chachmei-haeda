@@ -5,6 +5,7 @@
 // ============================================================
 
 import { env } from '$env/dynamic/private';
+import { summarizeForLog } from '$lib/fieldLimits';
 
 export const STRAPI_URL = env.STRAPI_URL || 'https://api.gofreeil.com';
 const STRAPI_TOKEN = env.STRAPI_TOKEN ?? '';
@@ -72,14 +73,50 @@ export async function strapiGet<T = unknown>(
     throw lastError!;
 }
 
+// ── כתיבות: ניסיון חוזר אחד על 5xx, ורישום ליומן של מה שנשלח ──
+// 5xx של Strapi הוא לרוב תקלה רגעית (חיבור למסד, אתחול). ניסיון נוסף אחד לפני
+// שמודיעים למשתמש על כשל חוסך לו "לחצתי ולא נשמר". 4xx לא מנסים שוב: הוא יחזור זהה.
+// POST: רק 500/503 (השרת נכשל לפני שכתב). 502/504 הם שער שנתקע — ייתכן שהכתיבה
+// כן התבצעה, ושליחה שנייה תיצור רשומה כפולה. PUT/DELETE חוזרים בלי סיכון.
+const WRITE_RETRY_DELAY_MS = 1500;
+
+function writeRetryable(method: string, status: number): boolean {
+    if (status < 500) return false;
+    return method === 'POST' ? status === 500 || status === 503 : true;
+}
+
+/**
+ * כתיבה ל-Strapi עם ניסיון חוזר אחד. כשל סופי נרשם ליומן עם הסטטוס, גוף התשובה
+ * וסיכום מה נשלח (מפתחות ואורכים, בלי תוכן אישי) - בלי זה 500 גנרי לא ניתן לשחזור.
+ * מחזיר את התשובה הסופית; הקורא זורק מה שמתאים.
+ */
+async function strapiWrite(method: 'POST' | 'PUT' | 'DELETE', path: string, body: unknown, jwt?: string): Promise<{ res: Response; text: string }> {
+    const send = () =>
+        fetch(STRAPI_URL + path, {
+            method,
+            headers: getHeaders(jwt),
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+
+    let res = await send();
+    let text = res.ok ? '' : await res.text().catch(() => '');
+    if (!res.ok && writeRetryable(method, res.status)) {
+        console.warn(`[strapi] ${res.status} on ${method} ${path}, retrying once:`, text.slice(0, 160));
+        await delay(WRITE_RETRY_DELAY_MS);
+        res = await send();
+        text = res.ok ? '' : await res.text().catch(() => '');
+    }
+    if (!res.ok && !isContentTypeError(res.status, text)) {
+        console.error(
+            `[strapi] write failed: ${method} ${path} → ${res.status}: ${text.slice(0, 300)} | sent: ${JSON.stringify(summarizeForLog(body))}`
+        );
+    }
+    return { res, text };
+}
+
 export async function strapiPost<T = unknown>(path: string, body: unknown, jwt?: string): Promise<T> {
-    const res = await fetch(STRAPI_URL + path, {
-        method:  'POST',
-        headers: getHeaders(jwt),
-        body:    JSON.stringify(body),
-    });
+    const { res, text } = await strapiWrite('POST', path, body, jwt);
     if (!res.ok) {
-        const text = await res.text();
         if (isContentTypeError(res.status, text)) throw new StrapiContentTypeError(path, res.status);
         throw new Error(`[Strapi] POST ${path} → ${res.status}: ${text}`);
     }
@@ -87,13 +124,8 @@ export async function strapiPost<T = unknown>(path: string, body: unknown, jwt?:
 }
 
 export async function strapiPut<T = unknown>(path: string, body: unknown, jwt?: string): Promise<T> {
-    const res = await fetch(STRAPI_URL + path, {
-        method:  'PUT',
-        headers: getHeaders(jwt),
-        body:    JSON.stringify(body),
-    });
+    const { res, text } = await strapiWrite('PUT', path, body, jwt);
     if (!res.ok) {
-        const text = await res.text();
         if (isContentTypeError(res.status, text)) throw new StrapiContentTypeError(path, res.status);
         throw new Error(`[Strapi] PUT ${path} → ${res.status}: ${text}`);
     }
@@ -101,12 +133,8 @@ export async function strapiPut<T = unknown>(path: string, body: unknown, jwt?: 
 }
 
 export async function strapiDelete(path: string, jwt?: string): Promise<void> {
-    const res = await fetch(STRAPI_URL + path, {
-        method:  'DELETE',
-        headers: getHeaders(jwt),
-    });
+    const { res, text } = await strapiWrite('DELETE', path, undefined, jwt);
     if (!res.ok) {
-        const text = await res.text();
         if (isContentTypeError(res.status, text)) throw new StrapiContentTypeError(path, res.status);
         throw new Error(`[Strapi] DELETE ${path} → ${res.status}: ${text}`);
     }

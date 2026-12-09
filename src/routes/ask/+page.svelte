@@ -4,6 +4,11 @@
 	import { t, locale } from 'svelte-i18n';
 	import { get } from 'svelte/store';
 	import { submitQuestion } from '$lib/services/qa-service';
+	import { tick } from 'svelte';
+	import FormFeedback from '$lib/components/FormFeedback.svelte';
+	import { formProblems, problemSummary, reportProblems, showFeedback } from '$lib/formFeedback';
+	import { extractEmail } from '$lib/fieldLimits';
+	import { isNetworkError } from '$lib/strapi';
 	let _loc = $state(get(locale));
 	$effect(() => locale.subscribe(l => (_loc = l)));
 	const tFn = (k: string) => { void _loc; return get(t)(k) as string; };
@@ -15,7 +20,20 @@
 	let askQuestion = $state('');
 	let submitting = $state(false);
 	let submitted = $state(false);
+	// המשוב ליד הכפתור: שדות חסרים/לא תקינים (הבדיקה שלנו), או הודעה על כשל בשליחה
+	let fbTitle = $state('');
+	let fbLines = $state<string[]>([]);
 	let errorMsg = $state('');
+	// השליחה נכשלה — מציעים (בלחיצה, לא אוטומטית) לשלוח את אותה שאלה במייל
+	let failed = $state(false);
+
+	// גיבוי: אותה שאלה כקישור mailto, כדי שלא תאבד אם השרת לא זמין
+	const mailtoHref = $derived.by(() => {
+		const topicLabel = tFn(askTopic);
+		const subject = `${tFn('ask_email_subject_prefix')} - ${topicLabel}`;
+		const body = `${tFn('ask_email_field_name')}: ${askName}\n${tFn('ask_email_field_email')}: ${askEmail}\n${tFn('ask_email_field_topic')}: ${topicLabel}\n\n${tFn('ask_email_field_question')}:\n${askQuestion}`;
+		return `mailto:freedomhasbegun@gmail.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+	});
 
 	const askTopics = [
 		'ask_topic_halacha',
@@ -29,28 +47,52 @@
 	async function handleAskSubmit(e: Event) {
 		e.preventDefault();
 		if (submitting) return;
-		submitting = true;
+		fbTitle = '';
+		fbLines = [];
 		errorMsg = '';
-		const topicLabel = tFn(askTopic);
-		const result = await submitQuestion({
-			askerName: askName,
-			askerEmail: askEmail,
-			askerPhone: askPhone,
-			topic: topicLabel,
-			question: askQuestion
-		});
-		submitting = false;
-		if (result.ok) {
-			submitted = true;
-			askName = '';
-			askEmail = '';
-			askPhone = '';
-			askQuestion = '';
-		} else {
-			// אם ה-API נכשל - נופלים על mailto כגיבוי
-			const subject = `${tFn('ask_email_subject_prefix')} - ${topicLabel}`;
-			const body = `${tFn('ask_email_field_name')}: ${askName}\n${tFn('ask_email_field_email')}: ${askEmail}\n${tFn('ask_email_field_topic')}: ${topicLabel}\n\n${tFn('ask_email_field_question')}:\n${askQuestion}`;
-			window.location.href = `mailto:freedomhasbegun@gmail.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+		failed = false;
+		const formEl = e.currentTarget as HTMLFormElement;
+		// מי שהדביק משפט עם האימייל בתוכו — מחלצים את הכתובת ולא חוסמים על "לא תקין"
+		const fixed = extractEmail(askEmail);
+		if (fixed && fixed !== askEmail.trim()) {
+			askEmail = fixed;
+			await tick();
+		}
+		// הבדיקה שלנו במקום בועת הדפדפן — בדפדפן-פנים של וואטסאפ/טלגרם הבועה לא מוצגת
+		// והלחיצה נראית כאילו לא עשתה כלום
+		const problems = formProblems(formEl);
+		if (problems.length) {
+			({ title: fbTitle, lines: fbLines } = problemSummary(problems, tFn));
+			await reportProblems(problems, 'ask-feedback');
+			return;
+		}
+		submitting = true;
+		try {
+			const result = await submitQuestion({
+				askerName: askName,
+				askerEmail: askEmail,
+				askerPhone: askPhone,
+				topic: tFn(askTopic),
+				question: askQuestion
+			});
+			if (result.ok) {
+				submitted = true;
+				askName = '';
+				askEmail = '';
+				askPhone = '';
+				askQuestion = '';
+				return;
+			}
+			// מה שהוקלד נשאר בטופס. מראים למה נכשל (הודעת השרת כשיש), ומציעים מייל
+			failed = true;
+			errorMsg = isNetworkError(result.error)
+				? tFn('ff_net')
+				: /^HTTP \d+$/.test(result.error)
+					? tFn('ff_server')
+					: result.error;
+			await showFeedback('ask-feedback');
+		} finally {
+			submitting = false;
 		}
 	}
 </script>
@@ -87,7 +129,8 @@
 				</button>
 			</div>
 		{:else}
-		<form onsubmit={handleAskSubmit} class="grid grid-cols-1 md:grid-cols-2 gap-4">
+		<!-- novalidate: הבדיקה והמשוב הם שלנו (formProblems + FormFeedback), לא בועת הדפדפן -->
+		<form onsubmit={handleAskSubmit} novalidate class="grid grid-cols-1 md:grid-cols-2 gap-4">
 			<div>
 				<label class="block text-sm font-bold text-indigo-700 mb-1.5" for="ask-name">{tFn('ask_label_name')}</label>
 				<input
@@ -95,6 +138,7 @@
 					type="text"
 					bind:value={askName}
 					required
+					maxlength="120"
 					placeholder={tFn('ask_placeholder_name')}
 					class="w-full px-3 py-2.5 rounded-lg bg-white/40 border border-indigo-300/40 text-gray-900 placeholder-gray-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 transition-colors"
 				/>
@@ -106,6 +150,7 @@
 					type="email"
 					bind:value={askEmail}
 					required
+					maxlength="200"
 					placeholder="name@example.com"
 					dir="ltr"
 					class="w-full px-3 py-2.5 rounded-lg bg-white/40 border border-indigo-300/40 text-gray-900 placeholder-gray-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 transition-colors text-right"
@@ -120,6 +165,8 @@
 					placeholder="05X-XXXXXXX"
 					dir="ltr"
 					autocomplete="tel"
+					inputmode="tel"
+					maxlength="40"
 					class="w-full px-3 py-2.5 rounded-lg bg-white/40 border border-indigo-300/40 text-gray-900 placeholder-gray-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 transition-colors text-right"
 				/>
 			</div>
@@ -141,10 +188,18 @@
 					id="ask-question"
 					bind:value={askQuestion}
 					required
+					maxlength="5000"
 					rows="6"
 					placeholder={tFn('ask_placeholder_question')}
 					class="w-full px-3 py-2.5 rounded-lg bg-white/40 border border-indigo-300/40 text-gray-900 placeholder-gray-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 transition-colors resize-y"
 				></textarea>
+			</div>
+			<div class="md:col-span-2 empty:hidden">
+				<FormFeedback id="ask-feedback" title={fbTitle} lines={fbLines} message={errorMsg}>
+					{#if failed}
+						<a href={mailtoHref}>{tFn('ask_send_by_email')}</a>
+					{/if}
+				</FormFeedback>
 			</div>
 			<div class="md:col-span-2 flex flex-col sm:flex-row items-center justify-between gap-3">
 				<p class="text-xs text-gray-700 max-w-md font-medium">{tFn('ask_disclaimer')}</p>
@@ -156,9 +211,6 @@
 					📚 {submitting ? (tFn('ask_btn_submitting') || 'שולח...') : tFn('ask_btn_submit')}
 				</button>
 			</div>
-			{#if errorMsg}
-				<p class="md:col-span-2 text-sm text-red-300 font-bold text-center">{errorMsg}</p>
-			{/if}
 		</form>
 		{/if}
 		<div class="mt-6 text-center">

@@ -1086,6 +1086,28 @@ register('he', () => Promise.resolve({
     charter_join_save_failed: "שגיאה בשמירה. אנא נסו שוב.",
     profile_signup_login_cta: "✨ הרשם / התחבר",
     profile_sign_charter_cta: "✍️ חתימה על האמנה",
+
+    // ── טפסים סלחניים: משוב אחיד ליד הכפתור (FormFeedback + $lib/formFeedback) ──
+    ff_missing: "חסר למלא:",
+    ff_fix: "צריך לתקן:",
+    ff_reason_format: "הערך לא תקין",
+    ff_reason_short: "קצר מדי",
+    ff_reason_other: "הערך לא תקין",
+    ff_net: "אין חיבור לשרת. מה שמילאתם נשאר בטופס — בדקו את החיבור ונסו שוב.",
+    ff_server: "יש תקלה זמנית אצלנו. מה שמילאתם נשאר בטופס — נסו שוב בעוד רגע.",
+    ff_consent_hint: "סמנו את תיבת האישור כדי להמשיך.",
+    auth_err_exists: "האימייל או שם המשתמש כבר רשומים אצלנו. אם זה החשבון שלכם — התחברו. אחרת, בחרו אימייל או שם משתמש אחר.",
+    auth_err_rate: "יותר מדי ניסיונות. המתינו דקה ונסו שוב.",
+    auth_act_login_email: "התחברות עם האימייל הזה",
+    auth_act_forgot: "שכחתי סיסמה",
+    ask_send_by_email: "לשלוח את השאלה במייל במקום",
+    req_hearing_date_past: "התאריך שבחרתם כבר עבר — בחרו תאריך מהיום והלאה",
+    activity_mail_opened: "ניסינו לפתוח את תוכנת המייל עם ההודעה מוכנה — שם צריך ללחוץ ״שלח״. לא נפתח כלום? אפשר לשלוח בדרך אחרת:",
+    activity_mail_too_long: "ההודעה ארוכה מכדי שתוכנת המייל תיפתח אוטומטית. אפשר לשלוח אותה בדרך אחרת:",
+    activity_mail_copy: "העתקת ההודעה",
+    activity_mail_copied: "✓ הועתקה — הדביקו במייל",
+    activity_mail_gmail: "פתיחה ב-Gmail",
+    activity_mail_copy_manual: "ההעתקה האוטומטית לא עבדה — סמנו את הטקסט והעתיקו ידנית:",
 }));
 
 register('en', () => Promise.resolve({

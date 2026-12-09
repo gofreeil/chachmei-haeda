@@ -1,10 +1,66 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import type { SubmitFunction } from '@sveltejs/kit';
+	import { t, locale } from 'svelte-i18n';
+	import { get } from 'svelte/store';
+	import FormFeedback from '$lib/components/FormFeedback.svelte';
+	import { enhanceErrorKey, formProblems, problemSummary, reportProblems, showFeedback } from '$lib/formFeedback';
+	import { extractEmail } from '$lib/fieldLimits';
+
+	let _loc = $state(get(locale));
+	$effect(() => locale.subscribe((l) => (_loc = l)));
+	const tFn = (k: string) => { void _loc; return get(t)(k) as string; };
 
 	let { data, form } = $props();
 
 	let email = $state(data.email || '');
 	let loading = $state(false);
+	// משוב ליד הכפתור: שדה שחסר/לא תקין (הבדיקה שלנו), או תקלת רשת/שרת. תשובת השרת עצמה ב-form.error
+	let fbTitle = $state('');
+	let fbLines = $state<string[]>([]);
+	let clientMsg = $state('');
+
+	/**
+	 * שליחה סלחנית: מחלצים אימייל מטקסט מודבק, בודקים בעצמנו (בלי בועת הדפדפן — היא לא מוצגת
+	 * בדפדפן-פנים של וואטסאפ/טלגרם), והכפתור לעולם לא נתקע. תקלה לא מוחקת את מה שהוקלד.
+	 */
+	const submitHandler =
+		(feedbackId: string): SubmitFunction =>
+		async ({ formElement, formData, cancel }) => {
+			fbTitle = '';
+			fbLines = [];
+			clientMsg = '';
+			const input = formElement.elements.namedItem('email') as HTMLInputElement | null;
+			if (input) {
+				const fixed = extractEmail(input.value);
+				if (fixed && fixed !== input.value.trim()) {
+					input.value = fixed;
+					email = fixed;
+					formData.set('email', fixed);
+				}
+			}
+			const problems = formProblems(formElement);
+			if (problems.length) {
+				cancel();
+				({ title: fbTitle, lines: fbLines } = problemSummary(problems, tFn));
+				await reportProblems(problems, feedbackId);
+				return;
+			}
+			loading = true;
+			return async ({ result, update }) => {
+				try {
+					if (result.type === 'error') {
+						clientMsg = tFn(enhanceErrorKey(result.error));
+						await showFeedback(feedbackId);
+						return;
+					}
+					await update({ reset: false });
+					if (result.type === 'failure') await showFeedback(feedbackId);
+				} finally {
+					loading = false;
+				}
+			};
+		};
 	// בפועל השרת מגביל לשליחה אחת ל-45 שניות לכתובת; מעט מעל כדי שהלחיצה החוזרת תמיד תשלח.
 	const COOLDOWN = 50;
 	let cooldown = $state(0);
@@ -75,17 +131,7 @@
 					<li>הקלקה על הקישור במייל מחברת אתכם מיד, בלי להתחבר שוב.</li>
 				</ul>
 
-				<form
-					method="POST"
-					action="?/send"
-					use:enhance={() => {
-						loading = true;
-						return async ({ update }) => {
-							await update({ reset: false });
-							loading = false;
-						};
-					}}
-				>
+				<form method="POST" action="?/send" novalidate use:enhance={submitHandler('fp-feedback-resend')}>
 					<input type="hidden" name="email" value={sentTo} />
 					<button
 						type="submit"
@@ -96,11 +142,9 @@
 					</button>
 				</form>
 
-				{#if form?.error}
-					<div role="alert" class="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-center text-sm text-red-400">
-						{form.error}
-					</div>
-				{/if}
+				<div class="mt-4">
+					<FormFeedback id="fp-feedback-resend" title={fbTitle} lines={fbLines} message={clientMsg || form?.error || ''} />
+				</div>
 
 				<p class="mt-5 text-center text-sm text-gray-400">
 					טעות בכתובת?
@@ -115,18 +159,7 @@
 					</p>
 				</div>
 
-				<form
-					method="POST"
-					action="?/send"
-					class="space-y-4"
-					use:enhance={() => {
-						loading = true;
-						return async ({ update }) => {
-							await update({ reset: false });
-							loading = false;
-						};
-					}}
-				>
+				<form method="POST" action="?/send" novalidate class="space-y-4" use:enhance={submitHandler('fp-feedback')}>
 					<label class="block">
 						<span class="mb-1.5 block text-sm text-gray-300">האימייל שלכם</span>
 						<!-- svelte-ignore a11y_autofocus -->
@@ -140,15 +173,12 @@
 							dir="ltr"
 							autofocus
 							required
+							maxlength="254"
 							class="w-full rounded-xl border border-white/10 bg-[#1e293b] px-4 py-3 text-left text-white placeholder-gray-500 focus:outline-none focus:border-blue-400"
 						/>
 					</label>
 
-					{#if form?.error}
-						<div role="alert" class="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-center text-sm text-red-400">
-							{form.error}
-						</div>
-					{/if}
+					<FormFeedback id="fp-feedback" title={fbTitle} lines={fbLines} message={clientMsg || form?.error || ''} />
 
 					<button
 						type="submit"

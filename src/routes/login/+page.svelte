@@ -1,9 +1,11 @@
 <script lang="ts">
 	import FirstTimeTip from '$lib/components/FirstTimeTip.svelte';
 	import PasswordInput from '$lib/components/PasswordInput.svelte';
+	import FormFeedback from '$lib/components/FormFeedback.svelte';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { strapiLogin, getCurrentUser, isChachmeiAdmin, isNetworkError } from '$lib/strapi';
+	import { strapiLogin, getCurrentUser, isChachmeiAdmin, isNetworkError, StrapiError } from '$lib/strapi';
+	import { formProblems, problemSummary, reportProblems, showFeedback } from '$lib/formFeedback';
 	import GoogleSignInButton from '$lib/components/GoogleSignInButton.svelte';
 	import { t, locale } from 'svelte-i18n';
 	import { get } from 'svelte/store';
@@ -17,6 +19,11 @@
 	let identifier = $state('');
 	let password = $state('');
 	let submitting = $state(false);
+	// התחברו, והדף בדרך החוצה (או מפנה לפרופיל) — הכפתור נשאר נעול עד הניווט
+	let redirecting = $state(false);
+	// המשוב ליד הכפתור: כותרת + שדות עם בעיה (הבדיקה שלנו), או הודעה אחת (שרת/רשת/פרטים שגויים)
+	let fbTitle = $state('');
+	let fbLines = $state<string[]>([]);
 	let errorMsg = $state('');
 	let returnTo = $state('/profile');
 	let ssoLoading = $state(false);
@@ -34,6 +41,9 @@
 			const params = new URLSearchParams(window.location.search);
 			const ret = params.get('returnTo');
 			if (ret) returnTo = ret;
+			// מגיעים מההרשמה ("האימייל כבר רשום — התחברו") — לא מקלידים אותו שוב
+			const em = params.get('email');
+			if (em && !identifier) identifier = em.trim().slice(0, 254);
 		} catch {}
 		const user = await getCurrentUser();
 		if (user) goto(returnTo);
@@ -70,29 +80,54 @@
 		window.location.href = `/auth/community-callback?returnTo=${encodeURIComponent(returnTo)}`;
 	}
 
+	/** הודעה בודדת ליד הכפתור + גלילה אליה */
+	async function say(msg: string) {
+		errorMsg = msg;
+		await showFeedback('li-feedback');
+	}
+
 	async function handleLogin(e: Event) {
 		e.preventDefault();
-		if (submitting) return;
-		submitting = true;
+		if (submitting || redirecting) return;
+		fbTitle = '';
+		fbLines = [];
 		errorMsg = '';
 		badCreds = false;
+		// הבדיקה שלנו במקום בועת הדפדפן — בדפדפן-פנים של וואטסאפ/טלגרם הבועה לא מוצגת
+		// והלחיצה נראית כאילו לא עשתה כלום. (קוראים לפני ה-await הראשון: currentTarget נעלם אחריו)
+		const problems = formProblems(e.currentTarget as HTMLFormElement);
+		if (problems.length) {
+			({ title: fbTitle, lines: fbLines } = problemSummary(problems, tFn));
+			await reportProblems(problems, 'li-feedback');
+			return;
+		}
+		submitting = true;
 		try {
 			await strapiLogin(identifier.trim(), password);
 			const me = await getCurrentUser();
+			redirecting = true;
 			if (returnTo.startsWith('/admin') && !isChachmeiAdmin(me)) {
-				errorMsg = tFn('auth_err_no_admin');
+				await say(tFn('auth_err_no_admin'));
 				setTimeout(() => goto('/profile'), 1500);
 				return;
 			}
 			window.location.href = withWelcome(returnTo);
-		} catch (e: any) {
-			const msg = e?.message ?? tFn('auth_err_login_failed');
-			if (isNetworkError(e)) {
-				errorMsg = tFn('auth_err_network');
+		} catch (err: any) {
+			// מה שהוקלד נשאר בשדות — מראים מה קרה ומה לעשות
+			const msg = String(err?.message ?? '');
+			const status = err instanceof StrapiError ? err.status : 0;
+			if (isNetworkError(err)) {
+				await say(tFn('auth_err_network'));
+			} else if (status === 429) {
+				await say(tFn('auth_err_rate'));
+			} else if (status >= 500) {
+				await say(tFn('ff_server'));
 			} else {
 				badCreds = msg.toLowerCase().includes('invalid');
-				errorMsg = badCreds ? tFn('auth_err_invalid_credentials') : msg;
+				await say(badCreds ? tFn('auth_err_invalid_credentials') : msg || tFn('auth_err_login_failed'));
 			}
+		} finally {
+			// לעולם לא נתקע על "מתחבר..." (אחרי הצלחה `redirecting` ממשיך לנעול עד הניווט)
 			submitting = false;
 		}
 	}
@@ -179,7 +214,8 @@
 			</div>
 		</div>
 
-		<form onsubmit={handleLogin} class="space-y-4">
+		<!-- novalidate: הבדיקה והמשוב הם שלנו (formProblems + FormFeedback), לא בועת הדפדפן -->
+		<form onsubmit={handleLogin} novalidate class="space-y-4">
 			<div>
 				<label class="block text-sm font-bold text-blue-200 mb-1.5" for="li-ident">{tFn('auth_identifier_label')}</label>
 				<input
@@ -187,6 +223,7 @@
 					type="text"
 					bind:value={identifier}
 					required
+					maxlength="254"
 					autocomplete="username"
 					placeholder="you@example.com"
 					class="w-full px-3 py-2.5 rounded-lg bg-black/40 border border-white/15 text-white placeholder-gray-500 focus:border-blue-400 focus:outline-none focus:ring-1 focus:ring-blue-400"
@@ -210,24 +247,21 @@
 				</div>
 			</div>
 
-			{#if errorMsg}
-				<div>
-					<p class="text-red-300 text-sm font-bold">{errorMsg}</p>
-					{#if badCreds}
-						<ul class="mt-2 list-disc space-y-1 pr-5 text-xs leading-relaxed text-gray-300">
-							<li>נרשמתם בעבר עם <strong>Google</strong>? אז אין לכם סיסמה — היכנסו עם כפתור Google שלמעלה.</li>
-							<li>שכחתם את הסיסמה? <a href={forgotHref} class="font-bold text-blue-300 underline">שלחו לי קישור לבחירת סיסמה חדשה</a></li>
-						</ul>
-					{/if}
-				</div>
-			{/if}
+			<FormFeedback id="li-feedback" title={fbTitle} lines={fbLines} message={errorMsg}>
+				{#if badCreds}
+					<ul class="w-full list-disc space-y-1 pe-1 ps-5 text-xs font-semibold leading-relaxed">
+						<li>נרשמתם בעבר עם <strong>Google</strong>? אז אין לכם סיסמה — היכנסו עם כפתור Google שלמעלה.</li>
+						<li>שכחתם את הסיסמה? <a href={forgotHref}>שלחו לי קישור לבחירת סיסמה חדשה</a></li>
+					</ul>
+				{/if}
+			</FormFeedback>
 
 			<button
 				type="submit"
-				disabled={submitting}
+				disabled={submitting || redirecting}
 				class="w-full py-3 rounded-xl bg-gradient-to-r from-blue-500 to-purple-500 text-white font-black text-lg hover:opacity-90 transition-opacity disabled:opacity-60 disabled:cursor-not-allowed"
 			>
-				{submitting ? tFn('auth_logging_in') : tFn('login_register')}
+				{submitting || redirecting ? tFn('auth_logging_in') : tFn('login_register')}
 			</button>
 		</form>
 

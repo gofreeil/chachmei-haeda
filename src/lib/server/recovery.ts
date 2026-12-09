@@ -40,16 +40,17 @@ export async function requestPasswordReset(email: string, origin: string, f: typ
 	let res = await post('auth/forgot-password', { email, resetUrl: `${origin}/reset-password` }, f);
 	// שרת ישן (לפני התמיכה ב-resetUrl) דוחה שדה לא מוכר ב-400 - מנסים בלעדיו.
 	if (res.status === 400) res = await post('auth/forgot-password', { email }, f);
-	if (res.status === 429) throw new RecoveryError('rate');
-	if (!res.ok) throw new RecoveryError(res.status >= 500 ? 'server' : 'invalid');
+	if (res.status === 429) throw new RecoveryError('rate', 'HTTP 429');
+	// ההודעה נרשמת ביומן (forgot-password failed: ...) — הסטטוס מאפשר לדעת מה קרה בלי לנחש
+	if (!res.ok) throw new RecoveryError(res.status >= 500 ? 'server' : 'invalid', `HTTP ${res.status}`);
 }
 
 /** קובע סיסמה חדשה עם הקוד מהמייל ומחזיר JWT - המשתמש נכנס מיד. */
 export async function confirmPasswordReset(code: string, password: string, f: typeof fetch = fetch): Promise<string> {
 	const res = await post('auth/reset-password', { code, password, passwordConfirmation: password }, f);
-	if (res.status === 429) throw new RecoveryError('rate');
-	if (res.status >= 500) throw new RecoveryError('server');
-	if (!res.ok) throw new RecoveryError('invalid');
+	if (res.status === 429) throw new RecoveryError('rate', 'HTTP 429');
+	if (res.status >= 500) throw new RecoveryError('server', `HTTP ${res.status}`);
+	if (!res.ok) throw new RecoveryError('invalid', `HTTP ${res.status}`);
 	const data = await res.json().catch(() => ({}));
 	if (!data?.jwt) throw new RecoveryError('server', 'Strapi לא החזיר JWT');
 	return data.jwt as string;

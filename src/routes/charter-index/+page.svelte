@@ -3,7 +3,9 @@
 	import Seo from '$lib/components/Seo.svelte';
 	import { onMount } from 'svelte';
 	import { loadEntries, filterByStatus, loadMyEntry, selfUpdateSignatory } from '$lib/services/charter-service';
-	import { getCurrentUser, canEditAnyCharterEntry } from '$lib/strapi';
+	import { getCurrentUser, canEditAnyCharterEntry, isNetworkError, StrapiError } from '$lib/strapi';
+	import FormFeedback from '$lib/components/FormFeedback.svelte';
+	import { flashEl, showFeedback } from '$lib/formFeedback';
 	import type { CharterEntry } from '$lib/data/charter';
 	import { t, locale } from 'svelte-i18n';
 	import { get } from 'svelte/store';
@@ -65,10 +67,23 @@
 		editing = e;
 	}
 
+	/** למה העדכון נכשל — לפי הסיבה בפועל, ולא תמיד "העדכון נכשל" */
+	function editFailedMessage(e: unknown): string {
+		if (isNetworkError(e)) return tFn('ff_net') as string;
+		if (e instanceof StrapiError && e.status >= 500) return tFn('ff_server') as string;
+		const base = tFn('charter_idx_edit_failed') as string;
+		return e instanceof StrapiError && e.serverMessage ? `${base} (${e.serverMessage})` : base;
+	}
+
 	async function saveEdit() {
 		if (!editing || saving) return;
 		if (!editForm.name.trim()) {
-			editError = '⚠️ ' + tFn('charter_join_validation_name_required');
+			// הודעה ליד הכפתור, והעין מובילה לשדה שחסר (בלי בועת דפדפן — היא לא מוצגת בדפדפן-פנים)
+			editError = tFn('charter_join_validation_name_required') as string;
+			await showFeedback('edit-feedback');
+			const nameEl = document.getElementById('edit-name');
+			nameEl?.focus({ preventScroll: true });
+			flashEl(nameEl);
 			return;
 		}
 		// שולחים רק שדות שהשתנו — לא דורסים email/phone פרטיים שלא נטענו (עריכת אדמין)
@@ -86,8 +101,10 @@
 				if (myEntry && myEntry.id === editing.id) myEntry = updated;
 			}
 			editing = null;
-		} catch {
-			editError = '⚠️ ' + tFn('charter_idx_edit_failed');
+		} catch (e) {
+			// מה שהוקלד נשאר במודל; מראים למה נכשל
+			editError = editFailedMessage(e);
+			await showFeedback('edit-feedback');
 		} finally {
 			saving = false;
 		}
@@ -281,40 +298,40 @@
 		>
 			<div class="w-full max-w-md rounded-2xl border-2 border-amber-400/40 bg-gradient-to-br from-[#f8eecb] via-[#f0e3b8] to-[#e8d8a8] shadow-2xl p-4 md:p-5 my-4">
 				<h3 class="text-base md:text-lg font-black text-amber-900 mb-3 text-center">✏️ {tFn('charter_idx_edit_title')}</h3>
-				<form onsubmit={(ev) => { ev.preventDefault(); saveEdit(); }} class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+				<form onsubmit={(ev) => { ev.preventDefault(); saveEdit(); }} novalidate class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
 					<div>
 						<label class="block text-xs font-bold text-amber-900 mb-1" for="edit-name">{tFn('charter_join_label_name')}</label>
-						<input id="edit-name" type="text" bind:value={editForm.name} required
+						<input id="edit-name" type="text" bind:value={editForm.name} required maxlength="120"
 							class="w-full px-3 py-1.5 rounded-lg bg-white/70 border border-amber-700/30 text-gray-900 focus:border-amber-600 focus:outline-none text-sm" />
 					</div>
 					<div>
 						<label class="block text-xs font-bold text-amber-900 mb-1" for="edit-business">{tFn('charter_join_label_business_name')}</label>
-						<input id="edit-business" type="text" bind:value={editForm.businessName}
+						<input id="edit-business" type="text" bind:value={editForm.businessName} maxlength="120"
 							class="w-full px-3 py-1.5 rounded-lg bg-white/70 border border-amber-700/30 text-gray-900 focus:border-amber-600 focus:outline-none text-sm" />
 					</div>
 					<div>
 						<label class="block text-xs font-bold text-amber-900 mb-1" for="edit-role">{tFn('charter_join_label_role')}</label>
-						<input id="edit-role" type="text" bind:value={editForm.role}
+						<input id="edit-role" type="text" bind:value={editForm.role} maxlength="120"
 							class="w-full px-3 py-1.5 rounded-lg bg-white/70 border border-amber-700/30 text-gray-900 focus:border-amber-600 focus:outline-none text-sm" />
 					</div>
 					<div>
 						<label class="block text-xs font-bold text-amber-900 mb-1" for="edit-city">{tFn('charter_join_label_city')}</label>
-						<input id="edit-city" type="text" bind:value={editForm.city}
+						<input id="edit-city" type="text" bind:value={editForm.city} maxlength="80"
 							class="w-full px-3 py-1.5 rounded-lg bg-white/70 border border-amber-700/30 text-gray-900 focus:border-amber-600 focus:outline-none text-sm" />
 					</div>
 					<div>
 						<label class="block text-xs font-bold text-amber-900 mb-1" for="edit-phone">{tFn('charter_join_label_phone')}</label>
-						<input id="edit-phone" type="tel" bind:value={editForm.phone} dir="ltr"
+						<input id="edit-phone" type="tel" inputmode="tel" bind:value={editForm.phone} maxlength="40" dir="ltr"
 							class="w-full px-3 py-1.5 rounded-lg bg-white/70 border border-amber-700/30 text-gray-900 focus:border-amber-600 focus:outline-none text-sm text-right" />
 					</div>
 					<div>
 						<label class="block text-xs font-bold text-amber-900 mb-1" for="edit-email">{tFn('charter_join_label_email')}</label>
-						<input id="edit-email" type="email" bind:value={editForm.email} dir="ltr"
+						<input id="edit-email" type="email" bind:value={editForm.email} maxlength="200" dir="ltr"
 							class="w-full px-3 py-1.5 rounded-lg bg-white/70 border border-amber-700/30 text-gray-900 focus:border-amber-600 focus:outline-none text-sm text-right" />
 					</div>
-					{#if editError}
-						<p class="sm:col-span-2 text-sm font-bold text-red-700">{editError}</p>
-					{/if}
+					<div class="sm:col-span-2 empty:hidden">
+						<FormFeedback id="edit-feedback" message={editError} />
+					</div>
 					<div class="sm:col-span-2 flex gap-2 mt-1">
 						<button type="submit" disabled={saving}
 							class="flex-1 px-4 py-2 rounded-lg bg-amber-700 hover:bg-amber-800 text-amber-50 font-bold text-sm transition-colors disabled:opacity-60">

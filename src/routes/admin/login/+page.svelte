@@ -2,13 +2,33 @@
 	import PasswordInput from '$lib/components/PasswordInput.svelte';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { strapiLogin, getCurrentUser, isChachmeiAdmin } from '$lib/strapi';
+	import { strapiLogin, getCurrentUser, isChachmeiAdmin, isNetworkError, StrapiError } from '$lib/strapi';
 	import GoogleSignInButton from '$lib/components/GoogleSignInButton.svelte';
+	import FormFeedback from '$lib/components/FormFeedback.svelte';
+	import { formProblems, problemSummary, reportProblems, showFeedback } from '$lib/formFeedback';
+	import { t } from 'svelte-i18n';
+	import { get } from 'svelte/store';
+
+	const tr = (k: string) => get(t)(k) as string;
 
 	let identifier = $state('');
 	let password = $state('');
 	let submitting = $state(false);
 	let errorMsg = $state('');
+	let fbTitle = $state('');
+	let fbLines = $state<string[]>([]);
+
+	/** למה ההתחברות נכשלה — לפי הסיבה בפועל, בעברית, ולא טקסט טכני של הדפדפן */
+	function loginErrorMessage(err: unknown): string {
+		if (isNetworkError(err)) return tr('ff_net');
+		if (err instanceof StrapiError) {
+			if (err.status === 429) return 'יותר מדי ניסיונות התחברות — המתינו כמה דקות ונסו שוב';
+			if (err.status >= 500) return tr('ff_server');
+			if (err.status === 400 || err.status === 401) return 'שם משתמש או סיסמה לא תקפים — בדקו את האיות, או התחברו עם Google';
+		}
+		const msg = (err as { message?: string } | null)?.message ?? '';
+		return msg.includes('Invalid') ? 'שם משתמש או סיסמה לא תקפים' : msg || 'שגיאת התחברות';
+	}
 
 	onMount(async () => {
 		const user = await getCurrentUser();
@@ -17,11 +37,22 @@
 		}
 	});
 
-	async function handleLogin(e: Event) {
+	async function handleLogin(e: SubmitEvent) {
 		e.preventDefault();
 		if (submitting) return;
-		submitting = true;
 		errorMsg = '';
+		fbTitle = '';
+		fbLines = [];
+		// novalidate: הבדיקה והמשוב שלנו, כי בועת ה-required של הדפדפן לא מוצגת בדפדפני-פנים
+		const problems = formProblems(e.currentTarget as HTMLFormElement);
+		if (problems.length) {
+			const s = problemSummary(problems, tr);
+			fbTitle = s.title;
+			fbLines = s.lines;
+			await reportProblems(problems, 'al-feedback');
+			return;
+		}
+		submitting = true;
 		try {
 			const { user } = await strapiLogin(identifier.trim(), password);
 			if (!isChachmeiAdmin(user)) {
@@ -30,13 +61,16 @@
 				if (!isChachmeiAdmin(me)) {
 					errorMsg = 'אין לך הרשאת ניהול לאתר. פנה למנהל המערכת.';
 					submitting = false;
+					await showFeedback('al-feedback');
 					return;
 				}
 			}
 			goto('/admin');
-		} catch (e: any) {
-			errorMsg = e?.message?.includes('Invalid') ? 'שם משתמש או סיסמה לא תקפים' : (e?.message || 'שגיאת התחברות');
+		} catch (err) {
+			// מה שהוקלד נשאר בטופס
+			errorMsg = loginErrorMessage(err);
 			submitting = false;
+			await showFeedback('al-feedback');
 		}
 	}
 </script>
@@ -68,7 +102,7 @@
 			</div>
 		</div>
 
-		<form onsubmit={handleLogin} class="space-y-4">
+		<form onsubmit={handleLogin} novalidate class="space-y-4">
 			<div>
 				<label class="block text-sm font-bold text-purple-200 mb-1.5" for="ident">דוא"ל / שם משתמש</label>
 				<input
@@ -76,6 +110,7 @@
 					type="text"
 					bind:value={identifier}
 					required
+					maxlength="254"
 					autocomplete="username"
 					placeholder="admin@example.com"
 					class="w-full px-3 py-2.5 rounded-lg bg-black/40 border border-white/15 text-white placeholder-gray-500 focus:border-purple-400 focus:outline-none focus:ring-1 focus:ring-purple-400"
@@ -95,9 +130,7 @@
 				/>
 			</div>
 
-			{#if errorMsg}
-				<p class="text-red-300 text-sm font-bold">{errorMsg}</p>
-			{/if}
+			<FormFeedback id="al-feedback" title={fbTitle} lines={fbLines} message={errorMsg} />
 
 			<button
 				type="submit"

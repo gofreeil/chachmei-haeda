@@ -1,3 +1,4 @@
+import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { setEmailOptOut } from '$lib/server/emailOptOut';
 import { verifyUnsub } from '$lib/server/emailCopy';
@@ -21,7 +22,8 @@ export const actions: Actions = {
 			return { status: (await setEmailOptOut(e)) > 0 ? ('done' as const) : ('notFound' as const) };
 		} catch (err) {
 			console.warn('[unsubscribe] failed:', err instanceof Error ? err.message : err);
-			return { status: 'invalid' as const };
+			// תקלה אצלנו, לא קישור פגום: "הקישור לא תקין" גרם למשתמש לוותר במקום לנסות שוב
+			return fail(503, { status: 'error' as const });
 		}
 	}
 };
