@@ -32,6 +32,16 @@
     let ctaColor = $derived(adGradient(ad.gradient, 'r'));
 </script>
 
+{#if st.readyMade}
+<!-- פרסומת מוכנה: התמונה לבדה ביחס 3:10, כמו בטור (RightAdBanner) -->
+<div class="relative w-[144px] aspect-[3/10] overflow-hidden rounded-[8px] shadow-lg bg-gray-900">
+    {#if ad.mainImage}
+        <img src={ad.mainImage} alt={ad.title}
+             loading="lazy" decoding="async"
+             class="w-full h-full object-contain" />
+    {/if}
+</div>
+{:else}
 <!-- אותו כרטיס בדיוק של RightAdBanner (וגם של הטור הימני ב"קהילה בשכונה"):
      רוחב 144px, תמונה ביחס 144/450 ורצועת CTA רק כשיש לה טקסט. המידות
      בפיקסלים - ערכי 1rem=16px של קהילה בשכונה (כאן 1rem=17.5px) -->
@@ -70,6 +80,7 @@
         </div>
     {/if}
 </div>
+{/if}
 
 <style>
     /* שמות המחלקות מתחילים ב-promo ולא ב-ad בכוונה: EasyList מכילה כלל

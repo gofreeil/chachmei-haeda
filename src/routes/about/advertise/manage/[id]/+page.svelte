@@ -134,6 +134,8 @@
             mobTitleX: design.mobTitleX, mobTitleY: design.mobTitleY,
             mobSubX: design.mobSubX, mobSubY: design.mobSubY,
             mobCtaX: design.mobCtaX, mobCtaY: design.mobCtaY,
+            // פרסומת מוכנה נפתחת בבונה במצב "יש לי פרסומת מוכנה"
+            readyMade: design.readyMade,
             hoverText: ad.hoverText ?? '',
             cta: ad.cta ?? '',
             gradient: ad.gradient ?? '',

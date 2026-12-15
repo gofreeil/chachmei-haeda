@@ -65,7 +65,28 @@
             ></div>
         </div>
 
-        {#if popup.ad.card}
+        {#if popup.ad.card?.style?.readyMade}
+        <!-- פרסומת מוכנה: התמונה שהמפרסם עיצב (ריבוע 1:1, READY_MADE_MOBILE)
+             כמו שהיא, וכולה קישור. בלי קובץ לנייד מוצג קובץ המחשב, מוקטן. -->
+        <button
+            onclick={handleClose}
+            class="close-countdown"
+            aria-label={tFn('mobile_ad_popup_close')}
+        >
+            {countdown}
+        </button>
+        <a href={popup.ad.href}
+           target="_blank"
+           rel="noopener noreferrer"
+           aria-label={pickLang(popup.ad.title, _loc)}
+           onclick={() => closeAdPopup()}
+           class="block aspect-square w-full bg-[#0f172a]">
+            <img src={popup.ad.card.image || popup.ad.image}
+                 alt={pickLang(popup.ad.title, _loc)}
+                 decoding="async"
+                 class="w-full h-full object-contain" />
+        </a>
+        {:else if popup.ad.card}
         <!-- פרסומת משולמת: אותו כרטיס בדיוק כמו התצוגה בשלב 7 בבילדר -->
         <MobileAdCard
             title={pickLang(popup.ad.title, _loc)}
