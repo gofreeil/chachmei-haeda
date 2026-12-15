@@ -4,6 +4,7 @@
 	import { loadHearings, loadRulings, fetchMyCases, meetPagePath, type CaseView } from '$lib/services/hearings-service';
 	import { getCurrentUser, strapiLogout, isChachmeiAdmin, isSuperAdmin, type StrapiUser } from '$lib/strapi';
 	import { hasSignedCharter, refreshSignedCharter } from '$lib/services/charter-service';
+	import { deviceGet, deviceJson, deviceRemove, deviceSet } from '$lib/deviceAccount';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { t, locale } from 'svelte-i18n';
@@ -95,16 +96,15 @@
 		strapiUser = await getCurrentUser();
 		refreshSignedCharter().then(() => (charterChecked = true));
 		if (strapiUser) fetchMyCases().then((list) => (serverCases = list)).catch(() => {});
-		try {
-			readSummons = JSON.parse(localStorage.getItem('chachmei-read-summons') || '[]');
-		} catch {}
+		// נתוני המכשיר — לפי החשבון (deviceAccount.ts)
+		readSummons = await deviceJson<string[]>('chachmei-read-summons', []);
 
 		// טוענים דיונים/פסקי דין מהבאקאנד (fallback לסטטי בתוך השירות)
 		loadHearings().then((h) => { if (h.length) hearings = h; }).catch(() => {});
 		loadRulings().then((r) => { if (r.length) rulings = r; }).catch(() => {});
 
 		try {
-			const raw = localStorage.getItem('chachmei-user');
+			const raw = await deviceGet('chachmei-user');
 			if (raw) {
 				user = JSON.parse(raw);
 			}
@@ -129,11 +129,11 @@
 				editEmail = user.email ?? '';
 				editCity = user.city ?? '';
 			}
-			const casesRaw = localStorage.getItem('chachmei-cases');
+			const casesRaw = await deviceGet('chachmei-cases');
 			if (casesRaw) cases = JSON.parse(casesRaw);
 
 			// MVP: דמו של הודעה ראשונה אם אין הודעות
-			const msgsRaw = localStorage.getItem('chachmei-messages');
+			const msgsRaw = await deviceGet('chachmei-messages');
 			if (msgsRaw) {
 				messages = JSON.parse(msgsRaw);
 			} else if (user) {
@@ -230,10 +230,8 @@
 	function markAllRead() {
 		messages = messages.map((m) => ({ ...m, read: true }));
 		readSummons = [...new Set([...readSummons, ...summons.map((m) => m.id)])];
-		try {
-			localStorage.setItem('chachmei-messages', JSON.stringify(messages));
-			localStorage.setItem('chachmei-read-summons', JSON.stringify(readSummons));
-		} catch {}
+		void deviceSet('chachmei-messages', JSON.stringify(messages));
+		void deviceSet('chachmei-read-summons', JSON.stringify(readSummons));
 	}
 
 	function saveProfile() {
@@ -245,18 +243,14 @@
 			uecc: user?.uecc ?? false,
 			arbitration: user?.arbitration ?? false
 		};
-		try {
-			localStorage.setItem('chachmei-user', JSON.stringify(updated));
-		} catch {}
+		void deviceSet('chachmei-user', JSON.stringify(updated));
 		user = updated;
 		savedNotice = true;
 		setTimeout(() => (savedNotice = false), 2500);
 	}
 
 	function logout() {
-		try {
-			localStorage.removeItem('chachmei-user');
-		} catch {}
+		void deviceRemove('chachmei-user');
 		strapiLogout(); // מנקה גם התחברות Strapi/Google, אחרת המשתמש נשאר מחובר
 		user = null;
 		strapiUser = null;

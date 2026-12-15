@@ -14,9 +14,13 @@
 //  • כל כתיבה (POST/PUT/PATCH/DELETE) שנכשלת נרשמת ליומן עם סיכום מה נשלח
 //    (מפתחות ואורכים, בלי תוכן אישי) — אחרת 500 גנרי של המאגר לא ניתן לשחזור.
 //  • 5xx של כתיבה: ניסיון חוזר אחד אחרי 1.5 שניות (ראו writeRetryable).
+//  • "צפה כ…" (lib/server/viewAs.ts): hooks.server.js כבר החליף את ה-JWT בבקשה (גולש מחובר / אורח),
+//    הסיר את העוגיות וחסם כתיבות. כאן רק רשת ביטחון לכתיבה, ו"מי אני" של אורח = לא מחובר.
 // ─────────────────────────────────────────────────────────────
+import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { summarizeForLog } from '$lib/fieldLimits';
+import { readOnlyMessage } from '$lib/server/viewAs';
 
 const BACKEND = 'https://api.gofreeil.com';
 
@@ -48,9 +52,20 @@ function summarizeBody(buf: ArrayBuffer | undefined, contentType: string): strin
 	}
 }
 
-const handle: RequestHandler = async ({ params, request, url }) => {
+const handle: RequestHandler = async ({ params, request, url, locals }) => {
 	const path = params.path ?? '';
 	const target = `${BACKEND}/api/${path}${url.search}`;
+
+	const view = locals.viewAs?.swapped ? locals.viewAs.mode : null;
+	if (view && WRITE_METHODS.has(request.method)) {
+		const message = readOnlyMessage(view);
+		console.info(`[view-as] read-only: skipped ${request.method} /api/${path}`);
+		return json({ data: null, error: { status: 403, name: 'ViewAsReadOnly', message }, message }, { status: 403 });
+	}
+	// אורח = אין סשן: "מי אני" עונה "לא מחובר" (200 ריק), כך שהדפדפן לא מוחק את ה-JWT השמור של המנהל/ת
+	if (view === 'guest' && /^users\/me\/?$/.test(path)) {
+		return json(null, { headers: { 'cache-control': 'private, no-store' } });
+	}
 
 	const headers = new Headers();
 	for (const [key, value] of request.headers) {

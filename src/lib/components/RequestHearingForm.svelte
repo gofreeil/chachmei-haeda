@@ -8,6 +8,7 @@
 	import { formatDual, toISO } from '$lib/hebrewDate';
 	import { openCase, type CaseView } from '$lib/services/hearings-service';
 	import { getCurrentUser, isNetworkError, StrapiError, type StrapiUser } from '$lib/strapi';
+	import { deviceJson, deviceRemove, deviceSet } from '$lib/deviceAccount';
 	import { flashEl, showFeedback } from '$lib/formFeedback';
 	import { t, locale } from 'svelte-i18n';
 	import { get } from 'svelte/store';
@@ -71,16 +72,21 @@
 	let draftRestoredNotice = $state(false);
 
 	// ───────────────── טעינה: פרופיל + טיוטה ─────────────────
-	onMount(() => {
+	// הפרופיל והטיוטה שנשמרו במכשיר — לפי החשבון (deviceAccount.ts); טיוטה של מבקר/ת עוברת לחשבון בהתחברות
+	type LocalUser = { uecc?: boolean; name?: string; phone?: string; email?: string } | null;
+	type Draft = Partial<Record<'nickname' | 'plaintiffName' | 'plaintiffPhone' | 'defendantName' | 'defendantPhone' | 'subject' | 'details' | 'proposedDate', string>> | null;
+	onMount(async () => {
+		const [user, draft] = await Promise.all([
+			deviceJson<LocalUser>('chachmei-user', null),
+			deviceJson<Draft>('chachmei-hearing-draft', null)
+		]);
 		try {
-			const user = JSON.parse(localStorage.getItem('chachmei-user') || 'null');
 			if (user) {
 				hasAcceptedUECC = !!user.uecc;
 				userName = user.name || '';
 				userPhone = user.phone || '';
 				userEmail = user.email || '';
 			}
-			const draft = JSON.parse(localStorage.getItem('chachmei-hearing-draft') || 'null');
 			if (draft) {
 				nickname = draft.nickname || '';
 				plaintiffName = draft.plaintiffName || '';
@@ -129,8 +135,8 @@
 		};
 		try {
 			const hasAny = Object.values(draft).some((v) => String(v ?? '').trim());
-			if (hasAny) localStorage.setItem('chachmei-hearing-draft', JSON.stringify(draft));
-			else localStorage.removeItem('chachmei-hearing-draft');
+			if (hasAny) void deviceSet('chachmei-hearing-draft', JSON.stringify(draft));
+			else void deviceRemove('chachmei-hearing-draft');
 		} catch {}
 	});
 
@@ -215,18 +221,16 @@
 			unchecked.forEach((row) => flashEl(row));
 			return;
 		}
-		try {
-			localStorage.setItem(
-				'chachmei-user',
-				JSON.stringify({
-					name: signerName,
-					phone: signerPhone,
-					email: signerEmail,
-					uecc: true,
-					arbitration: true
-				})
-			);
-		} catch {}
+		void deviceSet(
+			'chachmei-user',
+			JSON.stringify({
+				name: signerName,
+				phone: signerPhone,
+				email: signerEmail,
+				uecc: true,
+				arbitration: true
+			})
+		);
 		hasAcceptedUECC = true;
 		userName = signerName;
 		userPhone = signerPhone;
@@ -252,7 +256,7 @@
 				proposedDate
 			});
 			try {
-				const cases = JSON.parse(localStorage.getItem('chachmei-cases') || '[]');
+				const cases = await deviceJson<unknown[]>('chachmei-cases', []);
 				cases.push({
 					id: view.caseRef,
 					docId: view.id,
@@ -267,8 +271,8 @@
 					approvals: { ...view.approvals },
 					createdAt: new Date().toISOString()
 				});
-				localStorage.setItem('chachmei-cases', JSON.stringify(cases));
-				localStorage.removeItem('chachmei-hearing-draft');
+				await deviceSet('chachmei-cases', JSON.stringify(cases));
+				await deviceRemove('chachmei-hearing-draft');
 			} catch {}
 			caseView = view;
 			scrollToTop();
@@ -309,9 +313,7 @@
 		subject = '';
 		details = '';
 		proposedDate = '';
-		try {
-			localStorage.removeItem('chachmei-hearing-draft');
-		} catch {}
+		void deviceRemove('chachmei-hearing-draft');
 		draftRestoredNotice = false;
 	}
 

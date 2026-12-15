@@ -9,6 +9,8 @@
 //   כל קריאה עם needAuth=true שולחת אוטומטית Authorization: Bearer <jwt>
 // ─────────────────────────────────────────────────────────────
 
+import { viewMode } from './viewMode';
+
 const DEFAULT_URL = 'https://api.gofreeil.com';
 const JWT_STORAGE_KEY = 'chachmei-strapi-jwt';
 const LEGACY_SESSION_KEY = 'chachmei-strapi-jwt'; // היה ב-sessionStorage לפני
@@ -80,6 +82,9 @@ export function friendlyUserName(
 
 export function getJwt(): string | null {
 	if (typeof localStorage === 'undefined') return null;
+	// "צפה כאורח" (viewMode.ts): אורח = אין סשן בכלל. ה-JWT של המנהל/ת נשאר שמור כדי לחזור אליו
+	// ב"חזרה", אבל לא נשלח ולא נחשב. ב"צפה כגולש מחובר" הוא נשלח, והשרת מחליף אותו בזה של "גולש לדוגמה".
+	if (viewMode() === 'guest') return null;
 	try {
 		// קוראים קודם מ-localStorage, ואם אין - מנסים sessionStorage (מיגרציה ממשתמשים ישנים)
 		const fromLocal = localStorage.getItem(JWT_STORAGE_KEY);
@@ -228,7 +233,8 @@ export function saveErrorMessageHe(e: unknown): string {
 	if (isNetworkError(e)) return NETWORK_ERROR_MESSAGE_HE;
 	if (e instanceof StrapiError) {
 		if (e.status === 401) return 'פג תוקף ההתחברות — התנתקו, התחברו מחדש ונסו שוב';
-		if (e.status === 403) return 'לחשבון הזה אין הרשאת פרסום בשרת — פנו לסופר-אדמין';
+		// הסבר בעברית מהשרת (למשל "צפה כ…" — לקריאה בלבד) עדיף על הנוסח הכללי
+		if (e.status === 403) return /[\u0590-\u05FF]/.test(e.serverMessage) ? e.serverMessage : 'לחשבון הזה אין הרשאת פרסום בשרת — פנו לסופר-אדמין';
 		if (e.status === 413) return 'התוכן או התמונה גדולים מדי — נסו תמונה קטנה יותר';
 		if (e.status >= 502) return 'שרת התוכן לא זמין כרגע — נסו שוב בעוד כמה דקות';
 		return `השרת דחה את השמירה (${e.status})${e.serverMessage ? ': ' + e.serverMessage : ''}`;
@@ -403,20 +409,53 @@ export async function strapiGoogleExchange(allQueryParams: URLSearchParams): Pro
 	return data;
 }
 
+// החשבון שהשרת זיהה בסשן הנוכחי (users/me) — למפתחות של נתונים שנשמרים במכשיר (deviceAccount.ts).
+// הסשן = ה-JWT + מצב הצפייה: ב"צפה כגולש מחובר" אותו JWT של המנהל/ת מזוהה בשרת כ"גולש לדוגמה".
+const sessionKey = (jwt: string) => `${viewMode() ?? ''}|${jwt.slice(-32)}`;
+let account: { session: string; id: string | null } | null = null;
+let meInFlight: { session: string; promise: Promise<StrapiUser | null> } | null = null;
+
 export async function getCurrentUser(): Promise<StrapiUser | null> {
-	if (!getJwt()) return null;
-	// "הכנס כאורח" (תפריט הפרופיל): הטוקן נשאר, רק לא מזוהים
-	if (typeof document !== 'undefined' && /(?:^|;\s*)view_as_user=guest(?:;|$)/.test(document.cookie)) return null;
-	try {
-		const data = await strapiGet<StrapiUser>('users/me?populate=role', {}, { needAuth: true });
-		return data ?? null;
-	} catch (e) {
-		// מוחקים את הטוקן רק אם הוא באמת נדחה (401/403). תקלת רשת/CORS/5xx זמנית
-		// לא אמורה למחוק טוקן תקף ולנעל את המשתמש בחוץ.
-		const msg = e instanceof Error ? e.message : '';
-		if (/\b40[13]\b/.test(msg)) setJwt(null);
+	const jwt = getJwt();
+	if (!jwt) {
+		account = null;
 		return null;
 	}
+	const session = sessionKey(jwt);
+	// קריאות מקבילות (לייאאוט + עמוד + טופס) חולקות בקשה אחת
+	if (meInFlight?.session === session) return meInFlight.promise;
+	const promise = (async () => {
+		try {
+			const data = await strapiGet<StrapiUser>('users/me?populate=role', {}, { needAuth: true });
+			account = { session, id: data?.id != null ? String(data.id) : null };
+			return data ?? null;
+		} catch (e) {
+			// מוחקים את הטוקן רק אם הוא באמת נדחה (401/403). תקלת רשת/CORS/5xx זמנית
+			// לא אמורה למחוק טוקן תקף ולנעל את המשתמש בחוץ.
+			const msg = e instanceof Error ? e.message : '';
+			if (/\b40[13]\b/.test(msg)) setJwt(null);
+			return null;
+		} finally {
+			meInFlight = null;
+		}
+	})();
+	meInFlight = { session, promise };
+	return promise;
+}
+
+/** מזהה החשבון של הסשן הנוכחי אם כבר ידוע (בלי בקשה לשרת) — null אם לא ידוע / לא מחובר */
+export function knownAccountId(): string | null {
+	const jwt = getJwt();
+	return jwt && account?.session === sessionKey(jwt) ? account.id : null;
+}
+
+/** מזהה החשבון של הסשן הנוכחי (שואל את השרת רק אם עוד לא ידוע) — null = לא מחובר */
+export async function currentAccountId(): Promise<string | null> {
+	const jwt = getJwt();
+	if (!jwt) return null;
+	if (account?.session === sessionKey(jwt)) return account.id;
+	const user = await getCurrentUser();
+	return user?.id != null ? String(user.id) : null;
 }
 
 /** בעלי האתר — תמיד סופר-אדמין עם כל ההרשאות, ללא תלות בהגדרת role/app_role בבאקאנד.
@@ -430,26 +469,10 @@ export function isSuperAdminEmail(email: string | null | undefined): boolean {
 	return SUPER_ADMIN_EMAILS.has(email.trim().toLowerCase());
 }
 
-/** "כניסה כמשתמש רגיל" (ViewAsUser.svelte): מנהל/ת שהדליק/ה את המתג נחשב/ת משתמש רגיל
- *  עד שיכבה אותו. ההרשאות באתר הזה נבדקות בדפדפן, ולכן גם העוגייה נקראת כאן. */
-export function viewingAsUser(): boolean {
-	return typeof document !== 'undefined' && /(?:^|;\s*)view_as_user=1(?:;|$)/.test(document.cookie);
-}
-
-/** מנהל/ת באתר, בלי להתחשב במתג "כניסה כמשתמש רגיל" — רק כדי להציע את המתג עצמו */
-export function isRealChachmeiAdmin(user: StrapiUser | null | undefined): boolean {
-	if (!user) return false;
-	if (isSuperAdminEmail(user.email)) return true;
-	if (user.app_role === 'super_admin' || user.app_role === 'ch_admin') return true;
-	const t = user.role?.type?.toLowerCase();
-	const n = user.role?.name?.toLowerCase();
-	return t === 'chachmei_editor' || t === 'super_admin' || n === 'chachmei editor' || n === 'chachmei admin';
-}
-
-/** האם המשתמש רשאי לערוך תוכן בחכמי העדה */
+/** האם המשתמש רשאי לערוך תוכן בחכמי העדה.
+ *  "צפה כ…": השרת מחליף את הסשן עצמו (hooks.server.js), ולכן user כאן הוא "גולש לדוגמה" או אין — בלי מסכות. */
 export function isChachmeiAdmin(user: StrapiUser | null | undefined): boolean {
 	if (!user) return false;
-	if (viewingAsUser()) return false;
 	if (isSuperAdminEmail(user.email)) return true;
 	if (user.app_role === 'super_admin' || user.app_role === 'ch_admin') return true;
 	const roleType = user.role?.type?.toLowerCase();
@@ -463,9 +486,6 @@ export function isChachmeiAdmin(user: StrapiUser | null | undefined): boolean {
 /** סופר-אדמין — בעלי האתר. בנוסף לתוכן: מנהל אדמינים ואת חתימות האמנה. */
 export function isSuperAdmin(user: StrapiUser | null | undefined): boolean {
 	if (!user) return false;
-	if (viewingAsUser()) return false;
-	// סופר-אדמין שבחר "התחבר כאדמין"
-	if (typeof document !== 'undefined' && /(?:^|;\s*)view_as_user=admin(?:;|$)/.test(document.cookie)) return false;
 	if (isSuperAdminEmail(user.email)) return true;
 	if (user.app_role === 'super_admin') return true;
 	return user.role?.type?.toLowerCase() === 'super_admin';

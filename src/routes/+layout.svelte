@@ -18,7 +18,8 @@
 	import { t, locale } from "svelte-i18n";
 	import { get } from "svelte/store";
 	import { onMount } from "svelte";
-	import { getCurrentUser, getJwt, strapiLogout, syncSharedSession, isRealChachmeiAdmin, isSuperAdmin, type StrapiUser } from "$lib/strapi";
+	import { getCurrentUser, getJwt, strapiLogout, syncSharedSession, isChachmeiAdmin, type StrapiUser } from "$lib/strapi";
+	import { cachedUser, cacheUser } from "$lib/deviceAccount";
 	import ViewAsUser from "$lib/components/ViewAsUser.svelte";
 	import { refreshSignedCharter, hasSignedCharter } from "$lib/services/charter-service";
 	import { PARENT_BRAND } from "$lib/seo";
@@ -35,26 +36,11 @@
 
 	// עד שהזיהוי מול השרת מסתיים לא מציגים "לא רשום עדיין?" למי שכבר רשום.
 	let authPending = $state(true);
-	const USER_CACHE_KEY = 'chachmei-user-cache';
-
-	function cacheUser(u: StrapiUser | null) {
-		try {
-			if (u) localStorage.setItem(USER_CACHE_KEY, JSON.stringify(u));
-			else localStorage.removeItem(USER_CACHE_KEY);
-		} catch {
-			/* אחסון חסום */
-		}
-	}
 
 	onMount(async () => {
 		// טוקן קיים: מציגים מיד את המשתמש האחרון שנשמר (אווטאר/שם), ומאמתים מול השרת ברקע.
 		if (getJwt()) {
-			try {
-				const raw = localStorage.getItem(USER_CACHE_KEY);
-				if (raw) currentUser = JSON.parse(raw);
-			} catch {
-				/* מטמון פגום — מתעלמים */
-			}
+			currentUser = cachedUser();
 			// השרת נשאל במקביל לסנכרון העוגייה המשותפת, לא אחריו
 			void syncSharedSession();
 		} else {
@@ -84,6 +70,33 @@
 		hasSignedCharter.set(false);
 		goto('/');
 	}
+
+	// "צפה כ…" למנהלים: אותו POST כמו בפס הצף (ViewAsUser.svelte). השרת מחליף את הסשן עצמו.
+	// גולש מחובר: אותו דף נטען מחדש; אורח: לדף הבית (דף אישי היה שולח להתחברות, וזו מבטלת את מצב האורח)
+	async function viewAs(mode: 'member' | 'guest') {
+		const jwt = getJwt();
+		const res = await fetch('/api/view-as', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', ...(jwt ? { Authorization: `Bearer ${jwt}` } : {}) },
+			body: JSON.stringify({ mode })
+		}).catch(() => null);
+		const out = res ? await res.json().catch(() => ({})) : {};
+		if (!res?.ok || !out?.success) {
+			alert(out?.message || 'לא הצלחנו להחליף תצוגה — בדקו את החיבור ונסו שוב');
+			return;
+		}
+		if (mode === 'member') location.reload();
+		else location.href = '/';
+	}
+	const isAdmin = $derived(isChachmeiAdmin(currentUser));
+	const views = $derived(
+		isAdmin
+			? [
+					{ icon: '👤', label: 'צפה כגולש מחובר', pick: () => viewAs('member') },
+					{ icon: '👻', label: 'הכנס כאורח', pick: () => viewAs('guest') }
+				]
+			: []
+	);
 
 	let _loc = $state(get(locale));
 	$effect(() => locale.subscribe((l) => (_loc = l)));
@@ -121,11 +134,11 @@
 <MobileAdsDrawer currentUser={undefined} layoutUser={undefined} />
 <MobileAdPopup />
 <div class="min-h-screen flex flex-col bg-[#f0e3b8]">
-	<!-- מתג "כניסה כמשתמש רגיל" למנהלים (צף בפינה) -->
-	<ViewAsUser admin={isRealChachmeiAdmin(currentUser)} />
+	<!-- "צפה כ…" למנהלים: הפס הצף בפינה (בצפייה — "צופה כגולש מחובר / כאורח · חזרה"). השרת מחליף את הסשן עצמו -->
+	<ViewAsUser admin={isAdmin} uid={currentUser?.id ?? ''} />
 <ProfileQuickMenu
-	items={currentUser ? [{ href: '/profile?tab=messages', icon: '✉️', label: 'הודעות אישיות' }, { href: '/profile?tab=cases', icon: '📂', label: 'התיקים שלי' }, { href: '/profile?tab=rulings', icon: '📋', label: 'פסקים ודיונים' }, { href: '/profile?tab=profile', icon: '👤', label: 'פרטים אישיים' }, { href: '/heichal-hamishpat?open=request-hearing', icon: '⚖️', label: 'פתיחת תיק' }] : []}
-	adminItems={[{ href: '/admin', icon: '🛡️', label: 'ניהול' }, { href: '/admin/ads', icon: '📢', label: 'ניהול פרסומות' }]} userToggle={{ guest: true, admin: isRealChachmeiAdmin(currentUser), superAdmin: isSuperAdmin(currentUser) }}
+	items={currentUser ? [{ href: '/profile?tab=messages', icon: '✉️', label: 'הודעות אישיות' }, { href: '/profile?tab=cases', icon: '📂', label: 'התיקים שלי' }, { href: '/profile?tab=rulings', icon: '📋', label: 'פסקים ודיונים' }, { href: '/profile?tab=profile', icon: '👤', label: 'פרטים אישיים' }, { href: '/heichal-hamishpat?open=request-hearing', icon: '⚖️', label: 'פתיחת תיק' }, ...(isAdmin ? [{ href: '/admin', icon: '🛡️', label: 'ניהול' }, { href: '/admin/ads', icon: '📢', label: 'ניהול פרסומות' }] : [])] : []}
+	{views}
 />
 	<Header {currentUser} {authPending} onLogout={handleLogout} />
 

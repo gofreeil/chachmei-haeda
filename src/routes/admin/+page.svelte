@@ -66,6 +66,7 @@
 		type HearingRequest
 	} from '$lib/services/hearings-service';
 	import { getCurrentUser, isChachmeiAdmin, isSuperAdmin, isLimitedChachmeiAdmin, strapiLogout, saveErrorMessageHe, type StrapiUser } from '$lib/strapi';
+	import { deviceJson, deviceSet } from '$lib/deviceAccount';
 	import { clipText, fitLongUrl, STRING_MAX } from '$lib/fieldLimits';
 	import { listAdmins, listCommunityUsers, listOtherUsers, setAdminRole, type AdminUser, type RegisteredUser } from '$lib/services/admin-users-service';
 	import type { CharterEntry } from '$lib/data/charter';
@@ -408,7 +409,8 @@
 
 	async function loadAll() {
 		try {
-			const c = JSON.parse(localStorage.getItem(CASES_KEY) || '[]');
+			// התיקים שנשמרו במכשיר — לפי החשבון (deviceAccount.ts)
+			const c = await deviceJson<unknown>(CASES_KEY, []);
 			if (Array.isArray(c)) pendingCases = c;
 			const r = localStorage.getItem(RABBIS_STORAGE_KEY);
 			if (r) {
@@ -1397,17 +1399,13 @@
 		pendingCases = pendingCases.map((c) =>
 			c.id === id ? { ...c, approvals: { ...c.approvals, beitDin: true } } : c
 		);
-		try {
-			localStorage.setItem(CASES_KEY, JSON.stringify(pendingCases));
-		} catch {}
+		void deviceSet(CASES_KEY, JSON.stringify(pendingCases));
 	}
 
 	async function rejectCase(id: string) {
 		if (!(await askConfirm('לדחות ולמחוק את הבקשה?'))) return;
 		pendingCases = pendingCases.filter((c) => c.id !== id);
-		try {
-			localStorage.setItem(CASES_KEY, JSON.stringify(pendingCases));
-		} catch {}
+		void deviceSet(CASES_KEY, JSON.stringify(pendingCases));
 	}
 
 	let pendingApprovalCount = $derived(

@@ -12,6 +12,7 @@
 	import JsonLd from '$lib/components/JsonLd.svelte';
 	import { serviceSchema, breadcrumbSchema } from '$lib/seo';
 	import { getJwt } from '$lib/strapi';
+	import { deviceGet, deviceJson, deviceRemove, deviceSet } from '$lib/deviceAccount';
 	import {
 		fetchRoomBoard,
 		fetchCaseMeetEntry,
@@ -83,15 +84,12 @@
 		}
 	];
 
-	onMount(() => {
-		try {
-			const user = JSON.parse(localStorage.getItem('chachmei-user') || 'null');
-			if (user) {
-				isRegistered = true;
-				userName = user.name || user.nickname || tFn('mishpat_default_username');
-			}
-		} catch {
-			/* ignore */
+	onMount(async () => {
+		// הפרופיל שנשמר במכשיר — לפי החשבון (deviceAccount.ts)
+		const user = await deviceJson<{ name?: string; nickname?: string } | null>('chachmei-user', null);
+		if (user) {
+			isRegistered = true;
+			userName = user.name || user.nickname || tFn('mishpat_default_username');
 		}
 	});
 
@@ -161,24 +159,17 @@
 		if (inviteFor) requestAnimationFrame(() => document.getElementById('room-invite')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
 	}
 
+	// החדר נשמר במכשיר לפי החשבון שפתח אותו (deviceAccount.ts); מצב פרטי — החדר פשוט לא נזכר אחרי רענון
 	function saveGeneral(g: GeneralRoom | null) {
 		general = g;
-		try {
-			if (g) localStorage.setItem(GENERAL_KEY, JSON.stringify(g));
-			else localStorage.removeItem(GENERAL_KEY);
-		} catch {
-			/* מצב פרטי — החדר פשוט לא נזכר אחרי רענון */
-		}
+		if (g) void deviceSet(GENERAL_KEY, JSON.stringify(g));
+		else void deviceRemove(GENERAL_KEY);
 	}
 
-	function restoreGeneral() {
-		try {
-			const g = JSON.parse(localStorage.getItem(GENERAL_KEY) || 'null') as GeneralRoom | null;
-			if (g?.hostToken && Date.now() - Date.parse(g.openedAt) < GENERAL_TTL_MS) general = g;
-			else localStorage.removeItem(GENERAL_KEY);
-		} catch {
-			/* ignore */
-		}
+	async function restoreGeneral() {
+		const g = await deviceJson<GeneralRoom | null>(GENERAL_KEY, null);
+		if (g?.hostToken && Date.now() - Date.parse(g.openedAt) < GENERAL_TTL_MS) general = g;
+		else if (await deviceGet(GENERAL_KEY)) void deviceRemove(GENERAL_KEY);
 	}
 
 	async function openGeneral() {

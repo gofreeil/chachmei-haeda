@@ -6,6 +6,7 @@
 
 import { env } from '$env/dynamic/private';
 import { summarizeForLog } from '$lib/fieldLimits';
+import { assertWritable } from './viewAs';
 
 export const STRAPI_URL = env.STRAPI_URL || 'https://api.gofreeil.com';
 const STRAPI_TOKEN = env.STRAPI_TOKEN ?? '';
@@ -91,6 +92,7 @@ function writeRetryable(method: string, status: number): boolean {
  * מחזיר את התשובה הסופית; הקורא זורק מה שמתאים.
  */
 async function strapiWrite(method: 'POST' | 'PUT' | 'DELETE', path: string, body: unknown, jwt?: string): Promise<{ res: Response; text: string }> {
+    assertWritable(method, path); // "צפה כ…" — לקריאה בלבד (viewAs.ts)
     const send = () =>
         fetch(STRAPI_URL + path, {
             method,
@@ -205,6 +207,7 @@ export async function findStrapiUpUsers(params: Record<string, string>): Promise
 
 /** PUT /api/users/:id (users-permissions) — משתמש ב-STRAPI_TOKEN. */
 export async function updateStrapiUpUser(id: number, data: Record<string, unknown>): Promise<void> {
+    assertWritable('PUT', `/api/users/${id}`); // "צפה כ…" — לקריאה בלבד (viewAs.ts)
     const res = await fetch(STRAPI_URL + `/api/users/${id}`, {
         method:  'PUT',
         headers: getHeaders(),

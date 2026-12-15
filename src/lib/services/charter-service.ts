@@ -11,7 +11,7 @@ import {
 	type CharterEntry,
 	type CharterStatus
 } from '$lib/data/charter';
-import { safeStrapiList, strapiGet, strapiPost, strapiPut, strapiDelete, getJwt } from '$lib/strapi';
+import { safeStrapiList, strapiGet, strapiPost, strapiPut, strapiDelete, getJwt, knownAccountId } from '$lib/strapi';
 import { clipText, extractEmail, normalizePhone } from '$lib/fieldLimits';
 
 const COLLECTION = 'ch-charter-signatures';
@@ -32,13 +32,14 @@ function cleanField(key: string, value: string): string {
 export const hasSignedCharter = writable(false);
 
 // ── קאש מקומי לסטטוס החתימה — חוסך את קריאת /mine ברוב טעינות העמוד ──
-// המפתח נגזר מה-JWT, כך שהתחברות של משתמש אחר (או מחדש) לא קוראת קאש ישן.
+// המפתח הוא מזהה החשבון שהשרת זיהה (users/me), כך שהתחברות של משתמש אחר — או "צפה כגולש מחובר",
+// שבו אותו JWT מזוהה כ"גולש לדוגמה" — לא קוראת קאש של חשבון אחר. חשבון לא ידוע עדיין = בלי קאש.
 const SIGNED_CACHE_KEY = 'chachmei-charter-signed';
 const SIGNED_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // בדיקה מול השרת לכל היותר פעם ביממה למכשיר
 
 function signedCacheId(): string | null {
-	const jwt = getJwt();
-	return jwt ? jwt.slice(-32) : null;
+	const id = knownAccountId();
+	return id ? `u:${id}` : null;
 }
 
 function readSignedCache(): boolean | null {
