@@ -68,7 +68,7 @@
 	import { getCurrentUser, isChachmeiAdmin, isSuperAdmin, isLimitedChachmeiAdmin, strapiLogout, saveErrorMessageHe, type StrapiUser } from '$lib/strapi';
 	import { deviceJson, deviceSet } from '$lib/deviceAccount';
 	import { clipText, fitLongUrl, STRING_MAX } from '$lib/fieldLimits';
-	import { listAdmins, listCommunityUsers, listOtherUsers, setAdminRole, type AdminUser, type RegisteredUser } from '$lib/services/admin-users-service';
+	import { listAdmins, listCommunityUsers, listOtherUsers, setAdminRole, setAdminPhone, type AdminUser, type RegisteredUser } from '$lib/services/admin-users-service';
 	import type { CharterEntry } from '$lib/data/charter';
 	import type { Hearing, Ruling, HearingStatus } from '$lib/data/hearings';
 
@@ -98,6 +98,11 @@
 	let adminSearchResults = $state<AdminUser[]>([]);
 	let adminSearching = $state(false);
 	let adminsNotice = $state('');
+	// נייד ל-SMS של כל אדמין (לפי id): טיוטה, מצב עריכה, שמירה, ומשוב ליד הכפתור
+	let phoneDraft = $state<Record<number, string>>({});
+	let phoneEditing = $state<Record<number, boolean>>({});
+	let phoneSaving = $state<Record<number, boolean>>({});
+	let phoneMsg = $state<Record<number, { ok: boolean; text: string }>>({});
 
 	// ── דיאלוג אישור מעוצב (מחליף את confirm() המובנה של הדפדפן) ──
 	// שימוש: if (!(await askConfirm('...'))) return;
@@ -376,6 +381,50 @@
 			setTimeout(() => (adminsNotice = ''), 5000);
 		} catch (e: any) {
 			adminsNotice = '⚠️ שגיאה: ' + (e?.message ?? e);
+		}
+	}
+
+	/** 0526737563 → 052-673-7563 (לתצוגה בלבד) */
+	function prettyPhone(p: string): string {
+		const d = p.replace(/\D/g, '');
+		return /^05\d{8}$/.test(d) ? `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}` : p;
+	}
+
+	/** נייד ישראלי → 05XXXXXXXX, אחרת null. אותה בדיקה כמו בשרת (SMS יוצא רק לנייד). */
+	function normalizeMobile(raw: string): string | null {
+		let d = raw.replace(/\D/g, '');
+		if (d.startsWith('972')) d = '0' + d.slice(3);
+		return /^05\d{8}$/.test(d) ? d : null;
+	}
+
+	async function saveAdminPhone(u: AdminUser) {
+		const raw = (phoneDraft[u.id] ?? '').trim();
+		if (raw && !normalizeMobile(raw)) {
+			phoneMsg[u.id] = { ok: false, text: 'המספר לא נראה כמו נייד ישראלי. SMS יוצא רק לנייד, למשל 050-1234567' };
+			return;
+		}
+		phoneSaving[u.id] = true;
+		delete phoneMsg[u.id];
+		try {
+			const saved = await setAdminPhone(u.email, raw);
+			adminsList = adminsList.map((a) => (a.id === u.id ? { ...a, phone: saved } : a));
+			phoneEditing[u.id] = false;
+			phoneMsg[u.id] = saved
+				? { ok: true, text: `✅ נשמר. מעכשיו כל שאלה חדשה תישלח ב-SMS ל-${prettyPhone(saved)}` }
+				: { ok: true, text: '✅ הנייד נמחק. האדמין יקבל שאלות לתיבה בלבד' };
+		} catch (e: any) {
+			console.warn('[admins] set-phone failed', { userId: u.id, len: raw.length, status: e?.status }, e);
+			const server = typeof e?.serverMessage === 'string' ? e.serverMessage : '';
+			phoneMsg[u.id] = {
+				ok: false,
+				text: e?.status === 404 || e?.status === 405
+					? 'העדכון בשרת עוד לא עלה. נסו שוב בעוד כמה דקות'
+					: e?.status === 400 && /[֐-׿]/.test(server)
+						? server
+						: saveErrorMessageHe(e)
+			};
+		} finally {
+			phoneSaving[u.id] = false;
 		}
 	}
 
@@ -2907,7 +2956,8 @@
 					{:else}
 						<div class="space-y-2">
 							{#each adminsList as u (u.id)}
-								<div class="flex items-center justify-between gap-3 rounded-lg bg-black/20 px-3 py-2">
+								<div class="rounded-lg bg-black/20 px-3 py-2">
+								<div class="flex items-center justify-between gap-3">
 									<div class="min-w-0 text-sm">
 										<span class="text-white font-bold">{friendlyName(u) || u.email}</span>
 										<span class="text-gray-400" dir="ltr"> · {u.email}</span>
@@ -2925,6 +2975,47 @@
 											הסר הרשאה
 										</button>
 									{/if}
+								</div>
+								<!-- נייד ל-SMS: בלעדיו שאלה חדשה מגיעה לתיבה בלבד, והשרת מדלג בשקט על ה-SMS -->
+								{#if u.phone !== undefined}
+									<div class="mt-1.5 text-xs">
+										{#if u.phone && !phoneEditing[u.id]}
+											<span class="text-green-300" title="כל שאלה חדשה שנשלחת לחכמי העדה יוצאת ב-SMS למספר הזה">📱 SMS על שאלות חדשות: <span dir="ltr">{prettyPhone(u.phone)}</span></span>
+											<button
+												type="button"
+												onclick={() => { phoneDraft[u.id] = u.phone ?? ''; phoneEditing[u.id] = true; delete phoneMsg[u.id]; }}
+												class="ms-2 text-gray-400 hover:text-white underline"
+											>שינוי</button>
+										{:else}
+											{#if !u.phone}
+												<p class="text-amber-300 mb-1">📵 אין נייד בפרופיל, ולכן שאלות חדשות מגיעות אליו לתיבה בלבד, בלי SMS. הוסיפו נייד:</p>
+											{/if}
+											<form novalidate onsubmit={(e) => { e.preventDefault(); saveAdminPhone(u); }} class="flex gap-2 flex-wrap items-center">
+												<input
+													type="tel"
+													inputmode="tel"
+													autocomplete="off"
+													maxlength="40"
+													dir="ltr"
+													bind:value={phoneDraft[u.id]}
+													placeholder="050-1234567"
+													class="w-40 px-2 py-1 rounded bg-black/30 border border-white/15 text-white text-xs placeholder:text-gray-500"
+												/>
+												<button
+													type="submit"
+													disabled={phoneSaving[u.id]}
+													class="px-3 py-1 rounded bg-green-600 hover:bg-green-700 text-white font-bold disabled:opacity-50"
+												>{phoneSaving[u.id] ? 'שומר…' : 'שמירת נייד'}</button>
+												{#if u.phone}
+													<button type="button" onclick={() => { phoneEditing[u.id] = false; delete phoneMsg[u.id]; }} class="text-gray-400 hover:text-white">ביטול</button>
+												{/if}
+											</form>
+										{/if}
+										{#if phoneMsg[u.id]}
+											<p class="mt-1 {phoneMsg[u.id].ok ? 'text-green-300' : 'text-red-300'}">{phoneMsg[u.id].text}</p>
+										{/if}
+									</div>
+								{/if}
 								</div>
 							{/each}
 						</div>

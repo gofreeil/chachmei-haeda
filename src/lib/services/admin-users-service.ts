@@ -17,6 +17,8 @@ export interface AdminUser {
 	username?: string;
 	nickname?: string;
 	app_role: string;
+	/** הנייד שאליו יוצא SMS על שאלה חדשה. '' = אין; undefined = שרת ישן שלא מחזיר אותו */
+	phone?: string;
 }
 
 /** משתמש רשום — כפי שמוחזר מ-/ch-users (שדות בטוחים בלבד) */
@@ -59,4 +61,15 @@ export async function listOtherUsers(): Promise<RegisteredUser[]> {
 
 export async function setAdminRole(email: string, role: 'ch_admin' | 'user'): Promise<void> {
 	await strapiPost('ch-admins/set-role', { email, role }, { needAuth: true, raw: true });
+}
+
+/** שומר נייד לאדמין (סופר-אדמין בלבד), כדי שה-SMS על שאלה חדשה יגיע אליו. '' מוחק.
+ *  השרת מנרמל ל-05XXXXXXXX ומחזיר את המספר כפי שנשמר. */
+export async function setAdminPhone(email: string, phone: string): Promise<string> {
+	const resp = await strapiPost<{ data?: { phone?: string } }>(
+		'ch-admins/set-phone',
+		{ email, phone },
+		{ needAuth: true, raw: true }
+	);
+	return resp?.data?.phone ?? '';
 }
