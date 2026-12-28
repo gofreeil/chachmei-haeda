@@ -108,9 +108,9 @@
 	<div class="rounded-2xl border-2 border-indigo-400/40 bg-gradient-to-br from-indigo-500/15 via-purple-500/10 to-blue-500/15 p-6 md:p-8 shadow-[0_0_30px_rgba(99,102,241,0.15)] max-w-3xl mx-auto">
 		<header class="text-center mb-6">
 			<div class="text-5xl mb-3">📚</div>
-			<h2 class="text-2xl md:text-3xl font-black bg-gradient-to-r from-indigo-500 to-purple-500 bg-clip-text text-transparent">
+			<h1 class="text-2xl md:text-3xl font-black bg-gradient-to-r from-indigo-500 to-purple-500 bg-clip-text text-transparent">
 				{tFn('ask_heading')}
-			</h2>
+			</h1>
 			<p class="mt-3 text-gray-800 text-sm md:text-base font-bold max-w-2xl mx-auto">
 				{tFn('ask_intro')}
 			</p>

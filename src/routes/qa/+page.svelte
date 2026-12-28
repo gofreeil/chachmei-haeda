@@ -85,9 +85,9 @@
 <section class="py-8">
 	<header class="text-center mb-6">
 		<div class="text-5xl mb-3">📚</div>
-		<h2 class="text-3xl md:text-4xl font-black bg-gradient-to-r from-indigo-400 to-purple-400 bg-clip-text text-transparent">
+		<h1 class="text-3xl md:text-4xl font-black bg-gradient-to-r from-indigo-400 to-purple-400 bg-clip-text text-transparent">
 			{tFn('qa_heading')}
-		</h2>
+		</h1>
 		<p class="mt-3 text-gray-700 text-base md:text-lg font-bold max-w-2xl mx-auto">
 			{tFn('qa_subheading')}
 		</p>
