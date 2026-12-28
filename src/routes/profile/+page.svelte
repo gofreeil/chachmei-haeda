@@ -345,6 +345,8 @@
 				</button>
 			</div>
 		</div>
+		<!-- התראות לטלפון במכשיר הזה (push-client.js) -->
+		<gf-push style="margin:12px 0"></gf-push>
 
 		<!-- ───────────── זימון לדין תורה שממתין לאישור הנתבע ───────────── -->
 		{#each summons as s (s.id)}
